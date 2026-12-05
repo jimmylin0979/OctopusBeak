@@ -8,6 +8,7 @@ import {
   collectBinanceSource,
   parseDeposits,
   parseEarnPositions,
+  parseEquityPrice,
   parseExchangeInfo,
   parseFundingAssets,
   parseSpotAccount,
@@ -340,4 +341,59 @@ test("an Earn list longer than one page is read to its total", async () => {
   }));
   assert.deepEqual(pages, ["1", "2"]);
   assert.deepEqual(source.wallets.find(({ wallet }) => wallet === "earn")?.balances.find(({ asset }) => asset === "BTC")?.quantity, amount("15025", 2));
+});
+
+const equityInfo = (overrides: Record<string, unknown> = {}) => ({
+  code: "000000", success: true, data: { symbol: "CRCL", assetCode: "EQ_CRCL", currentPrice: "43.238", ...overrides },
+});
+const fundingOf = (...assets: string[]) => ({
+  "/sapi/v1/asset/get-funding-asset": () => new Response(JSON.stringify(assets.map((asset) => ({ asset, free: "2", locked: "0", freeze: "0", withdrawing: "0" }))), {
+    status: 200, headers: { Date: "Sat, 31 Oct 2026 07:00:00 GMT" },
+  }),
+});
+const EQUITY_INFO_PATH = "/bapi/equity/v1/public/equity/market/get-info";
+
+test("a Binance stock's price is read from its own market-info answer, or the answer is refused", () => {
+  assert.equal(parseEquityPrice(equityInfo(), "EQ_CRCL"), "43.238");
+  assert.throws(() => parseEquityPrice(equityInfo({ assetCode: "EQ_TSLA" }), "EQ_CRCL"), /another asset/u);
+  assert.throws(() => parseEquityPrice(equityInfo({ currentPrice: 43.2 }), "EQ_CRCL"), /decimal string/u);
+  assert.throws(() => parseEquityPrice(equityInfo({ currentPrice: "0" }), "EQ_CRCL"), /no price/u);
+  assert.throws(() => parseEquityPrice({ success: false, data: null }, "EQ_CRCL"), /no price/u);
+  assert.throws(() => parseEquityPrice("<html>", "EQ_CRCL"), /not an object/u);
+});
+
+test("a stock without a USDT pair is priced from its USD price at the USDT rate", () => {
+  const quotes = binanceTwdQuotes(["EQ_CRCL", "EQ_NONE", "BTC"], SYMBOLS, new Map([["BTCUSDT", "60000"]]), "32", new Map([["EQ_CRCL", "43.238"]]));
+  assert.deepEqual(quotes.get("EQ_CRCL")?.price, amount("1383616", 3));
+  assert.deepEqual(quotes.get("EQ_CRCL")?.components, [
+    { market: "binance-equity:EQ_CRCL", price: "43.238" },
+    { market: "max:usdttwd", price: "32" },
+  ]);
+  assert.equal(quotes.has("EQ_NONE"), false, "a stock with no price stays unvalued");
+});
+
+test("a held Binance stock is valued, and a failed price lookup leaves it unvalued without failing the run", async () => {
+  const valued = await collect(binanceFake({
+    ...fundingOf("EQ_CRCL"),
+    [EQUITY_INFO_PATH]: (params) => {
+      assert.equal(params.get("assetCode"), "EQ_CRCL");
+      return new Response(JSON.stringify(equityInfo()), { status: 200, headers: { Date: "Sat, 31 Oct 2026 07:00:00 GMT" } });
+    },
+  }));
+  assert.deepEqual(valued.valuationQuotes.get("EQ_CRCL")?.price, amount("1383616", 3));
+  for (const response of [
+    () => new Response("{}", { status: 403 }),
+    () => new Response(JSON.stringify(equityInfo({ currentPrice: "abc" })), { status: 200 }),
+    () => new Response("not json", { status: 200 }),
+  ]) {
+    const source = await collect(binanceFake({ ...fundingOf("EQ_CRCL"), [EQUITY_INFO_PATH]: response }));
+    assert.equal(source.valuationQuotes.has("EQ_CRCL"), false);
+    assert.equal(source.valuationQuotes.has("BTC"), true, "other holdings are still valued");
+  }
+});
+
+test("no stock lookup is made when no Binance stock is held", async () => {
+  const fake = binanceFake();
+  await collect(fake);
+  assert.equal(fake.calls.some(({ path }) => path === EQUITY_INFO_PATH), false);
 });

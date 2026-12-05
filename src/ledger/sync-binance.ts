@@ -26,6 +26,7 @@ import type {
 
 const API_BASE_URL = "https://api.binance.com";
 const MAX_API_BASE_URL = "https://max-api.maicoin.com";
+const EQUITY_API_BASE_URL = "https://www.binance.com";
 const RECV_WINDOW_MS = 10_000;
 const FETCH_TIMEOUT_MS = 30_000;
 const RETRY_DELAYS_MS = [500, 1_000, 2_000];
@@ -147,6 +148,11 @@ export class BinanceClient {
       recvWindow: String(RECV_WINDOW_MS),
       timestamp: String(this.now()),
     }, this.#credentials.apiSecret), { "X-MBX-APIKEY": this.#credentials.apiKey });
+  }
+
+  /** Binance Stocks' public market page data; it is not part of the documented API (ADR 0166). */
+  equityPublicGet(path: string, params: Readonly<Record<string, string>>): Promise<BinanceResponse> {
+    return this.#request("GET", EQUITY_API_BASE_URL, path, new URLSearchParams(params).toString(), {});
   }
 
   maxPublicGet(path: string, params: Readonly<Record<string, string>>): Promise<BinanceResponse> {
@@ -429,6 +435,17 @@ export function parseTickerPrices(body: unknown): ReadonlyMap<string, string> {
   return prices;
 }
 
+/** A Binance stock's USD price, as the lexeme the market page sent. */
+export function parseEquityPrice(body: unknown, code: string): string {
+  const answer = record(body, "equity info");
+  if (answer.success !== true || !answer.data || typeof answer.data !== "object") throw invalid(`Binance ${code} has no price.`);
+  const data = record(answer.data, "equity info data");
+  if (data.assetCode !== code) throw invalid(`Binance equity info for ${code} answered another asset.`);
+  const price = data.currentPrice;
+  if (decimal(price, `${code} price`).coefficient === "0") throw invalid(`Binance ${code} has no price.`);
+  return price as string;
+}
+
 // Collection period, pairs and pricing.
 
 export type BinanceHistoryWindow = Readonly<{ startTime: number; endTime: number }>;
@@ -467,6 +484,8 @@ type UsdtPrice = Readonly<{ price: ExactAmount; components: readonly BinancePric
 type PriceBook = Readonly<{
   bySides: ReadonlyMap<string, string>;
   prices: ReadonlyMap<string, string>;
+  /** USD price of each Binance stock, which has no spot pair. */
+  equities: ReadonlyMap<string, string>;
 }>;
 
 function listed(book: PriceBook, base: string, quote: string): BinancePriceComponent | null {
@@ -477,7 +496,7 @@ function listed(book: PriceBook, base: string, quote: string): BinancePriceCompo
 
 const amountOf = (component: BinancePriceComponent): ExactAmount => decimal(component.price, component.market);
 
-/** Each way to reach USDT, tried in order: the asset itself, direct, inverse, then through BTC. */
+/** Each way to reach USDT, tried in order: the asset itself, direct, inverse, through BTC, then a stock's USD price (USD is taken as USDT). */
 const USDT_ROUTES: readonly ((asset: string, book: PriceBook) => UsdtPrice | null)[] = [
   (code) => code === "USDT" ? { price: { coefficient: "1", scale: 0 }, components: [] } : null,
   (code, book) => {
@@ -494,6 +513,10 @@ const USDT_ROUTES: readonly ((asset: string, book: PriceBook) => UsdtPrice | nul
     const btc = listed(book, "BTC", "USDT");
     return viaBtc && btc && { price: multiplyExact(amountOf(viaBtc), amountOf(btc)), components: [viaBtc, btc] };
   },
+  (code, book) => {
+    const price = book.equities.get(code);
+    return price === undefined ? null : { price: decimal(price, `${code} price`), components: [{ market: `binance-equity:${code}`, price }] };
+  },
 ];
 
 /**
@@ -506,12 +529,14 @@ export function binanceTwdQuotes(
   symbols: readonly BinanceSymbol[],
   prices: ReadonlyMap<string, string>,
   usdtTwd: string | null,
+  equities: ReadonlyMap<string, string> = new Map(),
 ): ReadonlyMap<string, BinanceTwdQuote> {
   const quotes = new Map<string, BinanceTwdQuote>();
   if (usdtTwd === null) return quotes;
   const book: PriceBook = {
     bySides: new Map(symbols.map(({ symbol, baseAsset, quoteAsset }) => [`${baseAsset}/${quoteAsset}`, symbol])),
     prices,
+    equities,
   };
   const usdtTwdComponent = { market: "max:usdttwd", price: usdtTwd };
   for (const code of assets) {
@@ -652,6 +677,21 @@ async function maxUsdtTwd(client: BinanceClient, signal?: AbortSignal): Promise<
   }
 }
 
+/** A held Binance stock's USD price; one that cannot be read is left out, not a failed run (ADR 0166). */
+async function equityPrices(client: BinanceClient, assets: Iterable<string>, signal?: AbortSignal): Promise<Map<string, string>> {
+  const prices = new Map<string, string>();
+  for (const code of assets) {
+    if (!code.startsWith("EQ_")) continue;
+    try {
+      prices.set(code, parseEquityPrice((await client.equityPublicGet("/bapi/equity/v1/public/equity/market/get-info", { assetCode: code, lang: "en" })).body, code));
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!(error instanceof BinanceSourceError)) throw error;
+    }
+  }
+  return prices;
+}
+
 const EARN_PAGE_SIZE = 100;
 
 /** Every Simple Earn position of one kind, with the HTTP Date of its last page. */
@@ -739,11 +779,13 @@ export async function collectBinanceSource(
   for (const pair of pairs) trades.push(...await pairTrades(client, pair, tradeWindow!.startTime));
 
   const prices = parseTickerPrices((await client.publicGet("/api/v3/ticker/price")).body);
+  const heldAssets = new Set(wallets.flatMap(({ balances: rows }) => rows.map(({ asset: code }) => code)));
   const valuationQuotes = binanceTwdQuotes(
-    new Set(wallets.flatMap(({ balances: rows }) => rows.map(({ asset: code }) => code))),
+    heldAssets,
     symbols,
     prices,
     await maxUsdtTwd(client, options.signal),
+    await equityPrices(client, heldAssets, options.signal),
   );
   const uniqueTrades = unique(trades, ({ symbol, id }) => `${symbol}:${id}`);
   const uniqueTransfers = unique(transfers, ({ tranId }) => tranId);
