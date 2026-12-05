@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { productCollectionHandle, type ProductStageRequest } from "../lib/automation/product-collection.ts";
+import { captureSafeWorkflowFailureError } from "../lib/automation/server/workflow-failure-diagnostics.ts";
 import { strictSourceText } from "../lib/automation/source-text.ts";
 import type { CreditCardMonthTimeline } from "../ledger/canonical/credit-card-query-inventory.ts";
 import { PGLITE_CANONICAL_CREDIT_CARD_COMMIT_COMMAND } from "../ledger/pglite/workflow-client.ts";
@@ -189,4 +190,24 @@ test("an E.SUN bill summary with an invalid date fails as bill-summary validatio
   assert.equal(error.message, "E.SUN bill summary source failed validation.");
   assert.deepEqual(log, ["validation:failed:source-validation-rejected"]);
   assert.deepEqual(staged, []);
+});
+
+test("a canonical admission rejection keeps the original error as its cause without leaking its message", async () => {
+  const marker = "SYNTHETIC-AMOUNT-MARKER";
+  const { error } = await stage({ ...completeSource, rows: [{ ...billedRow, twdAmount: marker }, unbilledRow] });
+  assert(error instanceof Error);
+  assert.equal(error.message, "E.SUN source failed canonical admission validation.");
+  assert(error.cause instanceof Error, "the builder's own error stays reachable as the cause");
+  const { chain } = captureSafeWorkflowFailureError(error, process.cwd());
+  assert(chain.length >= 2, "the diagnostic chain reaches the builder's error and its frames");
+  assert(chain[1]!.frames.length > 0, "the cause names where the builder rejected");
+  assert(!JSON.stringify(chain).includes(marker), "no field value reaches the diagnostic");
+});
+
+test("a bill summary rejection keeps the parser error as its cause", async () => {
+  const { error } = await stage({
+    ...completeSource,
+    issuerSummaries: [{ ...completeSource.issuerSummaries[0]!, cycleEnd: "2026/02/30" }, completeSource.issuerSummaries[1]!],
+  });
+  assert(error instanceof Error && error.cause instanceof Error);
 });
