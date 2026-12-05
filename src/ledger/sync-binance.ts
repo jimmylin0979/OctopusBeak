@@ -290,10 +290,33 @@ export function parseFundingAssets(body: unknown): readonly BinanceBalance[] {
   return balances(array(body, "funding assets"), "funding asset", ["free", "locked", "freeze", "withdrawing"]);
 }
 
+/** Simple Earn positions: flexible rows carry `totalAmount`, locked rows `amount`. */
+const EARN_AMOUNT_FIELDS = { flexible: "totalAmount", locked: "amount" } as const;
+export type BinanceEarnKind = keyof typeof EARN_AMOUNT_FIELDS;
+
+export function parseEarnPositions(
+  body: unknown,
+  kind: BinanceEarnKind,
+): Readonly<{ total: number; pageSize: number; balances: readonly BinanceBalance[] }> {
+  const page = record(body, `${kind} earn positions`);
+  const total = page.total;
+  if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) throw invalid(`Binance ${kind} earn positions have no total.`);
+  // An empty page may omit its rows, but only when the total says so.
+  const rows = page.rows === undefined && total === 0 ? [] : array(page.rows, `${kind} earn rows`);
+  return { total, pageSize: rows.length, balances: mergedBalances(balances(rows, `${kind} earn position`, [EARN_AMOUNT_FIELDS[kind]])) };
+}
+
+/** One balance per asset, as a wallet inventory lists each asset once. */
+function mergedBalances(rows: readonly BinanceBalance[]): BinanceBalance[] {
+  const sums = new Map<string, ExactAmount>();
+  for (const { asset: code, quantity } of rows) sums.set(code, addExact(sums.get(code) ?? { coefficient: "0", scale: 0 }, quantity));
+  return [...sums].map(([code, quantity]) => ({ asset: code, quantity }));
+}
+
 /**
  * Simple Earn shows its positions in the spot account as `LD` plus the asset.
- * Earn is out of scope (ADR 0084), so such a balance is not reported. A
- * listed asset that merely starts with LD, such as LDO, is kept.
+ * The Earn account reports those positions itself (ADR 0165), so spot does not
+ * report them twice. A listed asset that merely starts with LD, such as LDO, is kept.
  */
 export function withoutEarnBalances(rows: readonly BinanceBalance[], listedAssets: ReadonlySet<string>): BinanceBalance[] {
   return rows.filter(({ asset: code }) =>
@@ -629,6 +652,27 @@ async function maxUsdtTwd(client: BinanceClient, signal?: AbortSignal): Promise<
   }
 }
 
+const EARN_PAGE_SIZE = 100;
+
+/** Every Simple Earn position of one kind, with the HTTP Date of its last page. */
+async function earnPositions(
+  client: BinanceClient,
+  kind: BinanceEarnKind,
+): Promise<Readonly<{ balances: readonly BinanceBalance[]; providerDate: string | null }>> {
+  const rows: BinanceBalance[] = [];
+  let seen = 0;
+  for (let current = 1; ; current += 1) {
+    const response = await client.signed("GET", `/sapi/v1/simple-earn/${kind}/position`, {
+      current: String(current),
+      size: String(EARN_PAGE_SIZE),
+    });
+    const page = parseEarnPositions(response.body, kind);
+    rows.push(...page.balances);
+    seen += page.pageSize;
+    if (page.pageSize < EARN_PAGE_SIZE || seen >= page.total) return { balances: rows, providerDate: response.providerDate };
+  }
+}
+
 /** Collect every Binance value of one run in memory before anything is committed. */
 export async function collectBinanceSource(
   credentials: BinanceCredentials,
@@ -643,6 +687,8 @@ export async function collectBinanceSource(
   const spotResponse = await client.signed("GET", "/api/v3/account", { omitZeroBalances: "true" });
   const spot = parseSpotAccount(spotResponse.body);
   const fundingResponse = await client.signed("POST", "/sapi/v1/asset/get-funding-asset");
+  const flexible = await earnPositions(client, "flexible");
+  const locked = await earnPositions(client, "locked");
   const wallets: BinanceWalletSnapshot[] = [
     {
       wallet: "spot",
@@ -653,6 +699,11 @@ export async function collectBinanceSource(
       wallet: "funding",
       providerDate: parseBinanceProviderDate(fundingResponse.providerDate),
       balances: parseFundingAssets(fundingResponse.body),
+    },
+    {
+      wallet: "earn",
+      providerDate: parseBinanceProviderDate(locked.providerDate),
+      balances: mergedBalances([...flexible.balances, ...locked.balances]),
     },
   ];
   await options.onWalletsCollected?.(wallets.length);

@@ -7,6 +7,7 @@ import {
   classifyBinanceResponse,
   collectBinanceSource,
   parseDeposits,
+  parseEarnPositions,
   parseExchangeInfo,
   parseFundingAssets,
   parseSpotAccount,
@@ -175,6 +176,14 @@ function binanceFake(overrides: Readonly<Record<string, (params: URLSearchParams
       : []),
     "/sapi/v1/capital/withdraw/history": () => json([]),
     "/sapi/v1/asset/transfer": () => json({ total: 0 }),
+    "/sapi/v1/simple-earn/flexible/position": () => json({ total: 2, rows: [
+      { asset: "BTC", totalAmount: "0.5", productId: "BTC001" },
+      { asset: "USDT", totalAmount: "20.50", productId: "USDT001" },
+    ] }),
+    "/sapi/v1/simple-earn/locked/position": () => json({ total: 2, rows: [
+      { asset: "BTC", amount: "0.25", positionId: 1 },
+      { asset: "BNB", amount: "0", positionId: 2 },
+    ] }),
     "/api/v3/myTrades": (params) => json(params.get("symbol") === "BTCUSDT"
       ? [
         { symbol: "BTCUSDT", id: 1, qty: "0.1", quoteQty: "6000", isBuyer: true, time: taipei("2024-10-01") },
@@ -218,7 +227,10 @@ test("a collection signs private requests, bounds trades to observed pairs, and 
   assert.deepEqual(fake.calls.filter(({ path }) => path === "/api/v3/myTrades").map(({ params }) => params.get("symbol")),
     ["BTCUSDT", "ETHBTC", "ETHUSDT"], "BTC is held, ETH was deposited, USDT is only a quote");
   assert.equal(source.uid, "123456789");
-  assert.deepEqual(source.wallets.map(({ wallet, balances }) => [wallet, balances.map(({ asset }) => asset)]), [["spot", ["BTC"]], ["funding", ["USDT"]]]);
+  assert.deepEqual(source.wallets.map(({ wallet, balances }) => [wallet, balances.map(({ asset }) => asset)]), [["spot", ["BTC"]], ["funding", ["USDT"]], ["earn", ["BTC", "USDT"]]]);
+  assert.deepEqual(source.wallets.find(({ wallet }) => wallet === "earn")?.balances,
+    [{ asset: "BTC", quantity: amount("75", 2) }, { asset: "USDT", quantity: amount("205", 1) }],
+    "flexible and locked positions of one asset are one balance, and a zero position is dropped");
   assert.deepEqual(source.trades.map(({ id }) => id), ["2"], "a fill before the period is not collected");
   assert.deepEqual(source.valuationQuotes.get("BTC")?.price, amount("1920000"));
   assert.deepEqual(source.valuationQuotes.get("USDT")?.price, amount("32"));
@@ -227,7 +239,7 @@ test("a collection signs private requests, bounds trades to observed pairs, and 
 test("a missing MAX usdttwd leaves holdings unvalued instead of failing the run", async () => {
   const source = await collect(binanceFake({ "/api/v3/ticker": () => new Response(JSON.stringify({ error: { code: 2003 } }), { status: 404 }) }));
   assert.equal(source.valuationQuotes.size, 0);
-  assert.equal(source.wallets.length, 2);
+  assert.equal(source.wallets.length, 3);
 });
 
 test("a refused key fails the collection as a credential failure", async () => {
@@ -298,4 +310,34 @@ test("a pair with more fills than one page reads the older days in 24-hour range
   assert.equal(source.trades.length, inPeriod.length, "every fill in the period is collected, none twice");
   assert.deepEqual(new Set(source.trades.map(({ id }) => id)), new Set(inPeriod.map(({ id }) => String(id))));
   assert.ok(ranges.every((range) => range < 24 * 60 * 60 * 1000), "no range request exceeds 24 hours");
+});
+
+test("Simple Earn positions are read per page, and a malformed row fails the run", () => {
+  assert.deepEqual(parseEarnPositions({ total: 3, rows: [
+    { asset: "BTC", totalAmount: "0.5" },
+    { asset: "BTC", totalAmount: "0.25" },
+    { asset: "ETH", totalAmount: "0" },
+  ] }, "flexible"), { total: 3, pageSize: 3, balances: [{ asset: "BTC", quantity: amount("75", 2) }] });
+  assert.deepEqual(parseEarnPositions({ total: 1, rows: [{ asset: "BNB", amount: "2.5" }] }, "locked").balances,
+    [{ asset: "BNB", quantity: amount("25", 1) }]);
+  assert.deepEqual(parseEarnPositions({ total: 0 }, "flexible"), { total: 0, pageSize: 0, balances: [] }, "rows may be omitted only for an empty total");
+  assert.throws(() => parseEarnPositions({ total: 2 }, "flexible"), /not a list/u);
+  assert.throws(() => parseEarnPositions({ total: 1, rows: [{ asset: "BTC", totalAmount: 0.5 }] }, "flexible"), /decimal string/u);
+  assert.throws(() => parseEarnPositions({ total: 1, rows: [{ asset: "bad code", totalAmount: "1" }] }, "flexible"), /invalid asset code/u);
+  assert.throws(() => parseEarnPositions({ rows: [] }, "locked"), /no total/u);
+});
+
+test("an Earn list longer than one page is read to its total", async () => {
+  const pages: string[] = [];
+  const rows = (from: number, count: number) => Array.from({ length: count }, (_, index) => ({ asset: "BTC", totalAmount: "1", productId: `p${from + index}` }));
+  const source = await collect(binanceFake({
+    "/sapi/v1/simple-earn/flexible/position": (params) => {
+      pages.push(params.get("current")!);
+      return new Response(JSON.stringify({ total: 150, rows: params.get("current") === "1" ? rows(0, 100) : rows(100, 50) }), {
+        status: 200, headers: { Date: "Sat, 31 Oct 2026 07:00:00 GMT" },
+      });
+    },
+  }));
+  assert.deepEqual(pages, ["1", "2"]);
+  assert.deepEqual(source.wallets.find(({ wallet }) => wallet === "earn")?.balances.find(({ asset }) => asset === "BTC")?.quantity, amount("15025", 2));
 });
