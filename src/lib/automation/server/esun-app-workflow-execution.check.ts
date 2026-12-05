@@ -105,6 +105,7 @@ function fakePage(now: Date, options: { signInWithCredentials?: boolean } = {}) 
     isVisible: async () => true,
     allTextContents: async () => selector === ".info-scrollable li" ? summaries : [],
     first() { return this; },
+    filter() { return this; },
     last() { return this; },
     nth() { return this; },
     evaluate: async () => undefined,
@@ -128,6 +129,9 @@ function fakePage(now: Date, options: { signInWithCredentials?: boolean } = {}) 
     goto: async () => undefined,
     on: () => undefined,
     off: () => undefined,
+    // No 變更密碼提醒 shows on this page, so its handler is registered and never runs.
+    addLocatorHandler: async () => undefined,
+    removeLocatorHandler: async () => undefined,
     getByText: (text: string | RegExp) => {
       // Only the 信用卡 menu waits for sign-in; the pattern-matched takeover prompt never shows.
       const visible = async () => (text === "信用卡" ? signedIn : typeof text === "string");
