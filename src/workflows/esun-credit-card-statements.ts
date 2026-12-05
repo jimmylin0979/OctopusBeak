@@ -575,11 +575,28 @@ function isEsunCardPopupHost(hostname: string): boolean {
   return /(?:^|\.)esunbank\.com(?:\.tw)?$/u.test(hostname);
 }
 
-async function openCardPopup(scope: FrameScope, label: string, path: string): Promise<FrameScope> {
+/**
+ * E.SUN's 變更密碼提醒 dialog, which the landing page opens a moment after sign-in once the password
+ * is half a year old. Its full-screen mask takes every click meant for the card shortcuts.
+ */
+function esunPasswordReminder(page: Page) {
+  return page.locator(".mib-modal-container[open]").filter({ hasText: "變更密碼提醒" });
+}
+
+export async function openCardPopup(scope: FrameScope, label: string, path: string): Promise<FrameScope> {
   const { page } = scope;
+  const reminder = esunPasswordReminder(page);
+  // Only the dialog's own 關閉 is used: 立即變更 would start a password change on the person's account.
+  await scope.race(page.addLocatorHandler(reminder, async (dialog) => {
+    await scope.withSignal((signal) => dialog.getByRole("button", { name: "關閉", exact: true }).click({ signal }));
+  }));
   const popupPromise = scope.withSignal((signal) => page.waitForEvent("popup", { timeout: 30_000, signal }));
   popupPromise.catch(() => undefined);
-  await scope.withSignal((signal) => page.getByText(label, { exact: true }).click({ signal }));
+  try {
+    await scope.withSignal((signal) => page.getByText(label, { exact: true }).click({ signal }));
+  } finally {
+    await page.removeLocatorHandler(reminder).catch(() => undefined);
+  }
   const popup = await popupPromise;
   await scope.withSignal((signal) =>
     popup.waitForURL((url) => url.pathname === path, { timeout: 60_000, signal }));

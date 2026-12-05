@@ -122,6 +122,7 @@ export function createPage(options: {
     isVisible: async () => true,
     allTextContents: async () => selector === ".info-scrollable li" ? periods : [],
     first() { return this; },
+    filter() { return this; },
     last() { return this; },
     nth() { return this; },
     evaluate: async () => undefined,
@@ -168,6 +169,9 @@ export function createPage(options: {
     }),
     goto: async () => undefined,
     on: () => undefined,
+    // No 變更密碼提醒 shows on this page, so its handler is registered and never runs.
+    addLocatorHandler: async () => undefined,
+    removeLocatorHandler: async () => undefined,
     waitForFunction: async () => undefined,
     evaluate: async (_inPage: unknown, call: { path: string; requestBody: Readonly<Record<string, unknown>> }) => {
       if (!options.portal) throw new Error("The E.SUN portal was called without an attached product.");
