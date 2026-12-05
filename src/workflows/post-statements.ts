@@ -438,8 +438,8 @@ export function parsePostStatementResponse(acquired: PostStatementReply): PostQu
   let request: unknown;
   try {
     request = JSON.parse(acquired.requestPostData ?? "");
-  } catch {
-    throw new Error("Post statement request metadata is invalid.");
+  } catch (cause) {
+    throw new Error("Post statement request metadata is invalid.", { cause });
   }
   if (
     !isRecord(request) || !isRecord(request.header) || !isRecord(request.body) ||

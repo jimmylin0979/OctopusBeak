@@ -278,8 +278,8 @@ function filenameFromCsvResponse(
     }
     try {
       filename = decodeURIComponent(parts[2] ?? "");
-    } catch {
-      throw new Error("Yuanta domestic CSV filename is malformed.");
+    } catch (cause) {
+      throw new Error("Yuanta domestic CSV filename is malformed.", { cause });
     }
   } else {
     filename = plainFilename?.[1] ?? plainFilename?.[2]?.trim();
