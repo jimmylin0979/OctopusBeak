@@ -46,6 +46,52 @@ SIGTERM, and cover main-process exit/crash, interruption, missing/replaced
 backing paths, failed launch, and interruption before launch. macOS and Linux
 process groups are required for this development launcher.
 
+## Running several worktrees at once
+
+The App takes a single-instance lock on its user data folder, because the
+ledger and `credentials.json` have no cross-process lock of their own (ADR
+0147). Every checkout that shares a user data folder therefore shares one App:
+a second launch hands over to the first and quits.
+
+`desktop:dev` gives each linked git worktree its own folder instead. The main
+checkout is unchanged: it still uses the default user data folder and CDP port
+9222. In a linked worktree, `scripts/worktree-dev-env.mjs` supplies:
+
+| Variable | Worktree value |
+| --- | --- |
+| `OCTOPUSBEAK_USER_DATA` | `~/.config/OctopusBeak-dev/<worktree folder name>` |
+| `OCTOPUSBEAK_CDP_PORT` | The first free port from 9223, chosen at each launch |
+| `OCTOPUSBEAK_WORKFLOW_DIAGNOSTICS_FILE` | `$TMPDIR/octopusbeak-workflow-failures-<worktree folder name>.jsonl` |
+
+Each launch claims its CDP port by holding `127.0.0.1:<port + 10000>` (19223
+for 9223, and so on) until it exits, so worktrees started at the same moment
+never pick the same port, and a crashed launch frees its claim with it. A port
+any other program already listens on is skipped too.
+
+The launch prints the worktree, user data folder and CDP port it chose. A
+variable set in the shell always wins, then the worktree's ignored
+`.octopusbeak-dev.env`, then the values above. The env file is optional; a
+worktree made without it gets the same values. To write it when a worktree is
+created, use this as the workspace setup hook (for Orca, Settings → Repository
+hooks):
+
+```bash
+npm install && node scripts/worktree-dev-env.mjs setup
+```
+
+A worktree's user data folder starts empty, so it opens with the First-run
+Welcome. Seed demo data into it while its App is closed:
+
+```bash
+node --no-warnings --experimental-strip-types scripts/seed-app-demo.ts ~/.config/OctopusBeak-dev/<worktree folder name>
+```
+
+`scripts/seed-spending-demo.ts` takes the same argument. Do not copy your own ledger: a feature
+branch may migrate its schema, and a copy taken while the App is open can be
+torn. Removing a worktree does not delete its user data folder;
+`node scripts/worktree-dev-env.mjs archive` prints where it is, and deleting it
+stays a manual step.
+
 ## Usage statistics in development
 
 A development build never sends usage statistics (ADR 0078); only packaged apps do. With

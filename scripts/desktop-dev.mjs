@@ -3,17 +3,23 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { superviseProcess } from "./desktop-process-supervisor.mjs";
+import { resolveDesktopDevEnv } from "./worktree-dev-env.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const electron = createRequire(import.meta.url)("electron");
+// A linked worktree gets its own userData, CDP port and diagnostics file so
+// several worktrees can run at once; the main checkout is unchanged.
+const { env: launchEnv, worktree } = await resolveDesktopDevEnv({ root });
+if (worktree)
+  console.log(`[desktop:dev] Worktree ${worktree}: userData ${launchEnv.OCTOPUSBEAK_USER_DATA}, CDP port ${launchEnv.OCTOPUSBEAK_CDP_PORT}`);
 // A development run records sanitized workflow failure diagnostics by default
 // (ADR 0109); set the variable to another path to move them, or to "" to stop.
 // The per-user temporary folder keeps the file out of a directory other accounts can write.
 const DEFAULT_WORKFLOW_DIAGNOSTICS_FILE = join(tmpdir(), "octopusbeak-workflow-failures.jsonl");
 const env = {
-  ...process.env,
+  ...launchEnv,
   OCTOPUSBEAK_WORKFLOW_DIAGNOSTICS_FILE:
-    process.env.OCTOPUSBEAK_WORKFLOW_DIAGNOSTICS_FILE ?? DEFAULT_WORKFLOW_DIAGNOSTICS_FILE,
+    launchEnv.OCTOPUSBEAK_WORKFLOW_DIAGNOSTICS_FILE ?? DEFAULT_WORKFLOW_DIAGNOSTICS_FILE,
 };
 if (env.OCTOPUSBEAK_WORKFLOW_DIAGNOSTICS_FILE.trim())
   console.log(`[desktop:dev] Workflow failure diagnostics: ${env.OCTOPUSBEAK_WORKFLOW_DIAGNOSTICS_FILE}`);

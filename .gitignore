@@ -30,3 +30,6 @@ design-qa.md
 # Tesseract runtime language models; never commit downloaded OCR artifacts.
 *.traineddata
 *.traineddata.gz
+
+# Per-worktree desktop:dev settings written by scripts/worktree-dev-env.mjs
+.octopusbeak-dev.env
