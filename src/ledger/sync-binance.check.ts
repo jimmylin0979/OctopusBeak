@@ -9,6 +9,7 @@ import {
   parseDeposits,
   parseExchangeInfo,
   parseFundingAssets,
+  parseSpotAccount,
   parseTickerPrices,
   parseTransferPage,
   parseWithdrawals,
@@ -251,6 +252,18 @@ test("non-Latin tickers Binance lists are read, and a malformed code still fails
   assert.equal(parseTickerPrices([{ symbol: "牛来USDT", price: "0.01" }]).get("牛来USDT"), "0.01");
   for (const code of ["btc", "BTC USDT", "BTC/USDT", ""])
     assert.throws(() => parseExchangeInfo({ symbols: [{ symbol: code, baseAsset: "BTC", quoteAsset: "USDT" }] }), /invalid asset code/u, code);
+});
+
+test("a funding asset whose code has an underscore, such as EQ_CRCL, is read", () => {
+  assert.deepEqual(parseFundingAssets([
+    { asset: "EQ_CRCL", free: "2", locked: "0", freeze: "0", withdrawing: "0" },
+    { asset: "USDT", free: "1", locked: "0", freeze: "0", withdrawing: "0" },
+  ]), [{ asset: "EQ_CRCL", quantity: amount("2") }, { asset: "USDT", quantity: amount("1") }]);
+  assert.deepEqual(parseSpotAccount({ uid: 7, balances: [{ asset: "EQ_CRCL", free: "1", locked: "0" }] }).balances, [
+    { asset: "EQ_CRCL", quantity: amount("1") },
+  ]);
+  for (const code of ["_CRCL", "EQ_", "EQ__CRCL", "eq_crcl", "EQ-CRCL", "EQ_" + "A".repeat(20)])
+    assert.throws(() => parseFundingAssets([{ asset: code, free: "1" }]), /invalid asset code/u, code);
 });
 
 test("a pair with more fills than one page reads the older days in 24-hour ranges", async () => {

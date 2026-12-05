@@ -206,9 +206,15 @@ function array(value: unknown, label: string): readonly unknown[] {
   return value;
 }
 
-/** Binance lists non-Latin tickers such as `币安人生`, so a code is any run of uppercase or uncased letters and digits. */
+const ASSET_CODE = /^[\p{Lu}\p{Lo}\p{Nd}]+(?:_[\p{Lu}\p{Lo}\p{Nd}]+)*$/u;
+
+/**
+ * Binance lists non-Latin tickers such as `币安人生`, so a code is any run of
+ * uppercase or uncased letters and digits. Tokenized stocks such as `EQ_CRCL`
+ * join such runs with a single underscore.
+ */
 function asset(value: unknown, label: string): string {
-  if (typeof value !== "string" || !/^[\p{Lu}\p{Lo}\p{Nd}]{1,20}$/u.test(value)) throw invalid(`Binance ${label} has an invalid asset code.`);
+  if (typeof value !== "string" || value.length > 20 || !ASSET_CODE.test(value)) throw invalid(`Binance ${label} has an invalid asset code.`);
   return value;
 }
 
