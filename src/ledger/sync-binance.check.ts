@@ -7,8 +7,11 @@ import {
   classifyBinanceResponse,
   collectBinanceSource,
   parseDeposits,
+  parseEarnPositions,
+  parseEquityPrice,
   parseExchangeInfo,
   parseFundingAssets,
+  parseSpotAccount,
   parseTickerPrices,
   parseTransferPage,
   parseWithdrawals,
@@ -174,6 +177,14 @@ function binanceFake(overrides: Readonly<Record<string, (params: URLSearchParams
       : []),
     "/sapi/v1/capital/withdraw/history": () => json([]),
     "/sapi/v1/asset/transfer": () => json({ total: 0 }),
+    "/sapi/v1/simple-earn/flexible/position": () => json({ total: 2, rows: [
+      { asset: "BTC", totalAmount: "0.5", productId: "BTC001" },
+      { asset: "USDT", totalAmount: "20.50", productId: "USDT001" },
+    ] }),
+    "/sapi/v1/simple-earn/locked/position": () => json({ total: 2, rows: [
+      { asset: "BTC", amount: "0.25", positionId: 1 },
+      { asset: "BNB", amount: "0", positionId: 2 },
+    ] }),
     "/api/v3/myTrades": (params) => json(params.get("symbol") === "BTCUSDT"
       ? [
         { symbol: "BTCUSDT", id: 1, qty: "0.1", quoteQty: "6000", isBuyer: true, time: taipei("2024-10-01") },
@@ -217,7 +228,10 @@ test("a collection signs private requests, bounds trades to observed pairs, and 
   assert.deepEqual(fake.calls.filter(({ path }) => path === "/api/v3/myTrades").map(({ params }) => params.get("symbol")),
     ["BTCUSDT", "ETHBTC", "ETHUSDT"], "BTC is held, ETH was deposited, USDT is only a quote");
   assert.equal(source.uid, "123456789");
-  assert.deepEqual(source.wallets.map(({ wallet, balances }) => [wallet, balances.map(({ asset }) => asset)]), [["spot", ["BTC"]], ["funding", ["USDT"]]]);
+  assert.deepEqual(source.wallets.map(({ wallet, balances }) => [wallet, balances.map(({ asset }) => asset)]), [["spot", ["BTC"]], ["funding", ["USDT"]], ["earn", ["BTC", "USDT"]]]);
+  assert.deepEqual(source.wallets.find(({ wallet }) => wallet === "earn")?.balances,
+    [{ asset: "BTC", quantity: amount("75", 2) }, { asset: "USDT", quantity: amount("205", 1) }],
+    "flexible and locked positions of one asset are one balance, and a zero position is dropped");
   assert.deepEqual(source.trades.map(({ id }) => id), ["2"], "a fill before the period is not collected");
   assert.deepEqual(source.valuationQuotes.get("BTC")?.price, amount("1920000"));
   assert.deepEqual(source.valuationQuotes.get("USDT")?.price, amount("32"));
@@ -226,7 +240,7 @@ test("a collection signs private requests, bounds trades to observed pairs, and 
 test("a missing MAX usdttwd leaves holdings unvalued instead of failing the run", async () => {
   const source = await collect(binanceFake({ "/api/v3/ticker": () => new Response(JSON.stringify({ error: { code: 2003 } }), { status: 404 }) }));
   assert.equal(source.valuationQuotes.size, 0);
-  assert.equal(source.wallets.length, 2);
+  assert.equal(source.wallets.length, 3);
 });
 
 test("a refused key fails the collection as a credential failure", async () => {
@@ -251,6 +265,18 @@ test("non-Latin tickers Binance lists are read, and a malformed code still fails
   assert.equal(parseTickerPrices([{ symbol: "牛来USDT", price: "0.01" }]).get("牛来USDT"), "0.01");
   for (const code of ["btc", "BTC USDT", "BTC/USDT", ""])
     assert.throws(() => parseExchangeInfo({ symbols: [{ symbol: code, baseAsset: "BTC", quoteAsset: "USDT" }] }), /invalid asset code/u, code);
+});
+
+test("a funding asset whose code has an underscore, such as EQ_CRCL, is read", () => {
+  assert.deepEqual(parseFundingAssets([
+    { asset: "EQ_CRCL", free: "2", locked: "0", freeze: "0", withdrawing: "0" },
+    { asset: "USDT", free: "1", locked: "0", freeze: "0", withdrawing: "0" },
+  ]), [{ asset: "EQ_CRCL", quantity: amount("2") }, { asset: "USDT", quantity: amount("1") }]);
+  assert.deepEqual(parseSpotAccount({ uid: 7, balances: [{ asset: "EQ_CRCL", free: "1", locked: "0" }] }).balances, [
+    { asset: "EQ_CRCL", quantity: amount("1") },
+  ]);
+  for (const code of ["_CRCL", "EQ_", "EQ__CRCL", "eq_crcl", "EQ-CRCL", "EQ_" + "A".repeat(20)])
+    assert.throws(() => parseFundingAssets([{ asset: code, free: "1" }]), /invalid asset code/u, code);
 });
 
 test("a pair with more fills than one page reads the older days in 24-hour ranges", async () => {
@@ -285,4 +311,89 @@ test("a pair with more fills than one page reads the older days in 24-hour range
   assert.equal(source.trades.length, inPeriod.length, "every fill in the period is collected, none twice");
   assert.deepEqual(new Set(source.trades.map(({ id }) => id)), new Set(inPeriod.map(({ id }) => String(id))));
   assert.ok(ranges.every((range) => range < 24 * 60 * 60 * 1000), "no range request exceeds 24 hours");
+});
+
+test("Simple Earn positions are read per page, and a malformed row fails the run", () => {
+  assert.deepEqual(parseEarnPositions({ total: 3, rows: [
+    { asset: "BTC", totalAmount: "0.5" },
+    { asset: "BTC", totalAmount: "0.25" },
+    { asset: "ETH", totalAmount: "0" },
+  ] }, "flexible"), { total: 3, pageSize: 3, balances: [{ asset: "BTC", quantity: amount("75", 2) }] });
+  assert.deepEqual(parseEarnPositions({ total: 1, rows: [{ asset: "BNB", amount: "2.5" }] }, "locked").balances,
+    [{ asset: "BNB", quantity: amount("25", 1) }]);
+  assert.deepEqual(parseEarnPositions({ total: 0 }, "flexible"), { total: 0, pageSize: 0, balances: [] }, "rows may be omitted only for an empty total");
+  assert.throws(() => parseEarnPositions({ total: 2 }, "flexible"), /not a list/u);
+  assert.throws(() => parseEarnPositions({ total: 1, rows: [{ asset: "BTC", totalAmount: 0.5 }] }, "flexible"), /decimal string/u);
+  assert.throws(() => parseEarnPositions({ total: 1, rows: [{ asset: "bad code", totalAmount: "1" }] }, "flexible"), /invalid asset code/u);
+  assert.throws(() => parseEarnPositions({ rows: [] }, "locked"), /no total/u);
+});
+
+test("an Earn list longer than one page is read to its total", async () => {
+  const pages: string[] = [];
+  const rows = (from: number, count: number) => Array.from({ length: count }, (_, index) => ({ asset: "BTC", totalAmount: "1", productId: `p${from + index}` }));
+  const source = await collect(binanceFake({
+    "/sapi/v1/simple-earn/flexible/position": (params) => {
+      pages.push(params.get("current")!);
+      return new Response(JSON.stringify({ total: 150, rows: params.get("current") === "1" ? rows(0, 100) : rows(100, 50) }), {
+        status: 200, headers: { Date: "Sat, 31 Oct 2026 07:00:00 GMT" },
+      });
+    },
+  }));
+  assert.deepEqual(pages, ["1", "2"]);
+  assert.deepEqual(source.wallets.find(({ wallet }) => wallet === "earn")?.balances.find(({ asset }) => asset === "BTC")?.quantity, amount("15025", 2));
+});
+
+const equityInfo = (overrides: Record<string, unknown> = {}) => ({
+  code: "000000", success: true, data: { symbol: "CRCL", assetCode: "EQ_CRCL", currentPrice: "43.238", ...overrides },
+});
+const fundingOf = (...assets: string[]) => ({
+  "/sapi/v1/asset/get-funding-asset": () => new Response(JSON.stringify(assets.map((asset) => ({ asset, free: "2", locked: "0", freeze: "0", withdrawing: "0" }))), {
+    status: 200, headers: { Date: "Sat, 31 Oct 2026 07:00:00 GMT" },
+  }),
+});
+const EQUITY_INFO_PATH = "/bapi/equity/v1/public/equity/market/get-info";
+
+test("a Binance stock's price is read from its own market-info answer, or the answer is refused", () => {
+  assert.equal(parseEquityPrice(equityInfo(), "EQ_CRCL"), "43.238");
+  assert.throws(() => parseEquityPrice(equityInfo({ assetCode: "EQ_TSLA" }), "EQ_CRCL"), /another asset/u);
+  assert.throws(() => parseEquityPrice(equityInfo({ currentPrice: 43.2 }), "EQ_CRCL"), /decimal string/u);
+  assert.throws(() => parseEquityPrice(equityInfo({ currentPrice: "0" }), "EQ_CRCL"), /no price/u);
+  assert.throws(() => parseEquityPrice({ success: false, data: null }, "EQ_CRCL"), /no price/u);
+  assert.throws(() => parseEquityPrice("<html>", "EQ_CRCL"), /not an object/u);
+});
+
+test("a stock without a USDT pair is priced from its USD price at the USDT rate", () => {
+  const quotes = binanceTwdQuotes(["EQ_CRCL", "EQ_NONE", "BTC"], SYMBOLS, new Map([["BTCUSDT", "60000"]]), "32", new Map([["EQ_CRCL", "43.238"]]));
+  assert.deepEqual(quotes.get("EQ_CRCL")?.price, amount("1383616", 3));
+  assert.deepEqual(quotes.get("EQ_CRCL")?.components, [
+    { market: "binance-equity:EQ_CRCL", price: "43.238" },
+    { market: "max:usdttwd", price: "32" },
+  ]);
+  assert.equal(quotes.has("EQ_NONE"), false, "a stock with no price stays unvalued");
+});
+
+test("a held Binance stock is valued, and a failed price lookup leaves it unvalued without failing the run", async () => {
+  const valued = await collect(binanceFake({
+    ...fundingOf("EQ_CRCL"),
+    [EQUITY_INFO_PATH]: (params) => {
+      assert.equal(params.get("assetCode"), "EQ_CRCL");
+      return new Response(JSON.stringify(equityInfo()), { status: 200, headers: { Date: "Sat, 31 Oct 2026 07:00:00 GMT" } });
+    },
+  }));
+  assert.deepEqual(valued.valuationQuotes.get("EQ_CRCL")?.price, amount("1383616", 3));
+  for (const response of [
+    () => new Response("{}", { status: 403 }),
+    () => new Response(JSON.stringify(equityInfo({ currentPrice: "abc" })), { status: 200 }),
+    () => new Response("not json", { status: 200 }),
+  ]) {
+    const source = await collect(binanceFake({ ...fundingOf("EQ_CRCL"), [EQUITY_INFO_PATH]: response }));
+    assert.equal(source.valuationQuotes.has("EQ_CRCL"), false);
+    assert.equal(source.valuationQuotes.has("BTC"), true, "other holdings are still valued");
+  }
+});
+
+test("no stock lookup is made when no Binance stock is held", async () => {
+  const fake = binanceFake();
+  await collect(fake);
+  assert.equal(fake.calls.some(({ path }) => path === EQUITY_INFO_PATH), false);
 });
