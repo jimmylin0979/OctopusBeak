@@ -867,7 +867,7 @@ export async function readHncbDepositSource(
         completed: zeroAmountRowCount,
         total: statement.rows.length,
       });
-    if (rows.length === 0) {
+    if (rows.length === 0 && statement.rows.length > 0) {
       // Lines were present but none moved money: nothing to record, and not the unproven
       // empty scope admission refuses. The account is left out, like one without movement.
       const accountNumber = deriveHncbDomesticDepositAccountNumberEvidence({
