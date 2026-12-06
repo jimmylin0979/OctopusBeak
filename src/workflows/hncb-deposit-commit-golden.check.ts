@@ -210,3 +210,74 @@ test("HNCB golden: accounts with no data and current balances are financial-admi
     "financial.balance.capture",
   ]);
 });
+
+/** The collection wraps the failure that stopped it; match on the original message. */
+function causedBy(pattern: RegExp): (error: unknown) => boolean {
+  return (error) => {
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+    return pattern.test(cause instanceof Error ? cause.message : String(cause));
+  };
+}
+
+const zeroRows = [
+  row("2026/08/04", "08:00:00", "0", "", "15000", "SYNTHETIC ZERO INTEREST"),
+  row("2026/08/04", "08:00:01", "", "0.00", "15000", "SYNTHETIC ZERO FEE"),
+  row("2026/08/04", "08:00:02", "0", "0", "15000", "SYNTHETIC ZERO BOTH"),
+];
+
+test("HNCB golden: zero-amount lines are skipped and the account still commits its other lines", async () => {
+  const withZero = [
+    accountARows[0]!,
+    ...zeroRows,
+    // The unused column filled with 0 beside a real amount is an ordinary movement.
+    row("2026/08/05", "14:20:00", "1200", "0", "13800", "SYNTHETIC RENT"),
+    row("2026/08/06", "09:00:00", "0.00", "200", "14000", "SYNTHETIC GIFT"),
+  ];
+  const recorded = await record(
+    "hncb-zero-amount-lines-skipped",
+    [{ value: accountA, label: `HNCB ${accountA}`, statement: statement(accountA, withZero) }],
+    { detail: [hncbCurrentDepositDetailRow(accountA, "14000.00", "14000.00")] },
+  );
+  assert.equal((recorded.output as { status: string }).status, "financial-admitted");
+  assert.equal((recorded.output as { counts: { rowCount?: number } }).counts.rowCount, 3, "only the three real movements are recorded");
+});
+
+test("HNCB golden: an account whose lines are all zero-amount is left out and the other account still commits", async () => {
+  const recorded = await record(
+    "hncb-zero-amount-only-account-left-out",
+    [
+      { value: accountA, label: `HNCB ${accountA}`, statement: statement(accountA, accountARows) },
+      { value: accountB, label: `HNCB ${accountB}`, statement: statement(accountB, zeroRows) },
+    ],
+    // The overview also lists the left-out account; that balance row must not fail the run.
+    { detail: [hncbCurrentDepositDetailRow(accountA, "13800.00", "13800.00"), hncbCurrentDepositDetailRow(accountB, "3500.00", "3500.00")] },
+  );
+  const output = recorded.output as { status: string; counts: Record<string, number> };
+  assert.equal(output.status, "financial-admitted");
+  assert.equal(output.counts.skippedAccountCount, 1);
+  assert.equal(output.counts.accountCount, 1);
+});
+
+test("HNCB: a balance row of an account that was not left out still fails the run", async () => {
+  await assert.rejects(
+    record(
+      "hncb-unused-golden",
+      [{ value: accountA, label: `HNCB ${accountA}`, statement: statement(accountA, accountARows) }],
+      { detail: [hncbCurrentDepositDetailRow(accountA, "13800.00"), hncbCurrentDepositDetailRow(accountB, "3500.00")] },
+    ),
+    causedBy(/without existing full account-number evidence/u),
+  );
+});
+
+test("HNCB: lines with both amount columns non-zero or a malformed amount still reject the account", async () => {
+  for (const bad of [
+    row("2026/08/04", "08:00:00", "300", "500", "15000", "SYNTHETIC BOTH"),
+    row("2026/08/04", "08:00:00", "12x", "", "15000", "SYNTHETIC GARBLED"),
+    row("2026/08/04", "08:00:00", "", "", "15000", "SYNTHETIC EMPTY"),
+  ]) {
+    await assert.rejects(
+      record("hncb-unused-golden", [{ value: accountA, label: `HNCB ${accountA}`, statement: statement(accountA, [accountARows[0]!, bad]) }]),
+      causedBy(/HNCB domestic deposit source admission blocked: row-amount-(conflict|invalid)/u),
+    );
+  }
+});
