@@ -181,3 +181,60 @@ test("Fubon statement subset round-trips through settings and desktop model", as
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a stored 玉山 deposit choice does not make the row need setup while preview sources are off (#26)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "automation-preview-off-selection-"));
+  const store = new PGliteStore(await createTestPGlite("operational"));
+  const credentials = credentialStoreForCheck(join(root, "credentials.json"));
+  try {
+    const provider = createPgliteOperationalProvider(store);
+    const model = await loadAutomationDesktopModel(provider, idleRuns(), credentials, {
+      LIBRETTO_CLOUD_ESUN_ENABLED: "true",
+      LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES: "credit_card,deposit",
+    });
+    const esun = model.credentialGroups.find((group) => group.id === "esun");
+    assert.deepEqual(esun?.selectedStatementTypeIds, ["credit_card"]);
+    assert.equal(esun?.statementSetupRequired, false);
+  } finally {
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+async function esunRow(settings: Record<string, string | boolean>) {
+  const root = await mkdtemp(join(tmpdir(), "automation-esun-row-"));
+  const store = new PGliteStore(await createTestPGlite("operational"));
+  try {
+    const credentials = credentialStoreForCheck(join(root, "credentials.json"));
+    const model = await loadAutomationDesktopModel(
+      createPgliteOperationalProvider(store),
+      idleRuns(),
+      credentials,
+      { LIBRETTO_CLOUD_ESUN_ENABLED: "true", ...settings },
+    );
+    return model.credentialGroups.find((group) => group.id === "esun");
+  } finally {
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("with preview sources off, an unknown 玉山 statement type still needs setup (#26 guard)", async () => {
+  const esun = await esunRow({ LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES: "credit_card,bogus" });
+  assert.equal(esun?.statementSetupRequired, true);
+});
+
+test("with preview sources off, a deposit-only 玉山 choice still needs setup because nothing verified would sync (#26)", async () => {
+  const esun = await esunRow({ LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES: "deposit" });
+  assert.deepEqual(esun?.selectedStatementTypeIds, []);
+  assert.equal(esun?.statementSetupRequired, true);
+});
+
+test("with preview sources on, a stored 玉山 deposit choice is a selected product and needs no setup (#26 guard)", async () => {
+  const esun = await esunRow({
+    PREVIEW_FEATURES_ENABLED: "true",
+    LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES: "credit_card,deposit",
+  });
+  assert.deepEqual(esun?.selectedStatementTypeIds, ["credit_card", "deposit"]);
+  assert.equal(esun?.statementSetupRequired, false);
+});

@@ -5,8 +5,10 @@ import {
   taskById,
 } from "./tasks.ts";
 import {
+  automationFlagEnabled,
   isStatementSelectionGroup,
   selectStatementTypes,
+  type StatementSelectionGroup,
 } from "../statement-selection.ts";
 import {
   credentialStatusFromValues,
@@ -14,6 +16,7 @@ import {
   type AutomationSettingsFile,
   type AutomationSettingsStore,
 } from "./config-files.ts";
+import { attachedPreviewSource, attachedStatementType } from "../../preview-sources/attached-products.ts";
 import { businessDayUtcRange } from "./business-day.ts";
 import { buildAutomationPageModel } from "./page-model.ts";
 import {
@@ -131,6 +134,34 @@ function coreCredentialGroup(
   };
 }
 
+/**
+ * The Statement Selection a row shows. A stored attached-preview product (for
+ * example 玉山 `deposit`) stays known while preview sources are off, so the row
+ * does not ask for setup; it is not shown as selected because it is not offered.
+ */
+function displayStatementSelection(
+  group: StatementSelectionGroup,
+  settings: AutomationSettingsFile,
+) {
+  const known = new Set(group.statementTypes.map((type) => type.id));
+  const hidden = (attachedPreviewSource(group.id)?.products ?? [])
+    .filter((product) => !known.has(product))
+    .map(attachedStatementType);
+  const selection = selectStatementTypes(
+    { ...group, statementTypes: [...group.statementTypes, ...hidden] },
+    settings,
+    "display",
+  );
+  const selectedIds = selection.selectedIds.filter((id) => !hidden.some((type) => type.id === id));
+  return {
+    ...selection,
+    selectedIds,
+    needsSetup:
+      selection.needsSetup ||
+      (automationFlagEnabled(settings[group.enabledKey]) && selectedIds.length === 0),
+  };
+}
+
 /** What the App process knows about runs right now, beside the persisted history. */
 export type AutomationLiveRuns = Readonly<{
   snapshot: AutomationRuntimeSnapshot;
@@ -167,7 +198,7 @@ export async function loadAutomationCoreSnapshot(
     const enabled = enabledGroups[group.id] !== false;
     const selectionSettings = { ...settings, [group.enabledKey]: enabled };
     const selection = isStatementSelectionGroup(group)
-      ? selectStatementTypes(group, selectionSettings, "display")
+      ? displayStatementSelection(group, selectionSettings)
       : { selectedIds: [], needsSetup: false };
     return coreCredentialGroup(
       group,
