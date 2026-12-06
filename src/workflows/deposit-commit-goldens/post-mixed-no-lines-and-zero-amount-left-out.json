@@ -1,0 +1,384 @@
+{
+  "executions": [
+    {
+      "options": {
+        "provider": "post",
+        "product": "deposit"
+      },
+      "items": [
+        {
+          "product": "domestic-deposit",
+          "itemKey": "post-financial-post-source-5f04162076297bdc7b464f67-1790_3376_0000_0-0",
+          "command": {
+            "kind": "financial.deposit.commit",
+            "request": {
+              "capture": {
+                "captureId": "post-financial-post-source-5f04162076297bdc7b464f67-1790_3376_0000_0-0",
+                "authorityRoute": "post/domestic-deposit/human-attested-v1",
+                "contractVersion": "human-attested-v1",
+                "identity": {
+                  "integrationNamespace": "post",
+                  "sourceConnectionKey": "sha256:k4C5cEd6QkDHORWElsH67n-QI1YsWEvYl9tFx6dzOFs",
+                  "identityEpochKey": "sha256:cG9zdC1odW1hbi1hdHRlc3RlZC1pZGVudGl0eS1lcG9jaC12MQBwb3N0LWRvbWVzdGljLWRlcG9zaXQtaHVtYW4tYXR0ZXN0ZWQtdjEAaHVtYW4tYXR0ZXN0ZWQtdjEAc2hhMjU2OjViMjY5OGM5OThmMTMzNTQ3NmZmMWQwYmM5MDA5Mjk0YWZkYmQxODU3NmZhNzI4YzIwYTA1NjNmY2RiMzBiZjQ",
+                  "stream": "domestic-deposit",
+                  "recordKind": "post-domestic-deposit",
+                  "subjectDigest": "sha256:C9ln8r7PcF-kISj9q4jwkMfx08swLZ1eyUPLwphMKbg",
+                  "accountNo": "9999_0000_0000_03",
+                  "accountNumber": {
+                    "value": "9999_0000_0000_03",
+                    "kind": "depository-account",
+                    "evidenceVersion": "post/domestic-deposit/account-number-v1",
+                    "sourceField": "request.body._USER_ID"
+                  },
+                  "accountType": "depository",
+                  "currency": "TWD"
+                },
+                "observedAt": "2026-09-25T20:00:00+08:00",
+                "scope": {
+                  "startDate": "2026-03-01",
+                  "endDate": "2026-09-24",
+                  "scopeKind": "bounded-range",
+                  "completeness": "complete-range",
+                  "completenessBasis": "accepted-range-terminal-http-200-nonempty-item",
+                  "completenessRuleVersion": "post/domestic-deposit/human-attested-v1",
+                  "absenceAuthority": null,
+                  "contractFingerprint": "sha256:Wf1hzeSXgllVKBv2tsYwZxnTQOSkpuJP3sb6tawXwbE",
+                  "preflightFingerprint": "sha256:WEMGsIQod3XRESdtm2Dmo7PJ3_eZKN7esxHQcpmkMM0",
+                  "pageCount": 1,
+                  "withdrawalPolicy": "never-infer"
+                },
+                "semantics": {
+                  "postingStatus": "posted",
+                  "postingOrigin": "human-attested",
+                  "postingBasis": "statement-posted-history",
+                  "postingRuleVersion": "post/domestic-deposit/human-attested-v1",
+                  "economicStatus": "normal",
+                  "administrativeState": "active",
+                  "semanticRuleVersion": "post/domestic-deposit/human-attested-v1",
+                  "effectiveTimeBasis": "accounting",
+                  "effectiveTimeRuleVersion": "post/domestic-deposit/human-attested-v1",
+                  "timeZone": "Asia/Taipei",
+                  "timePrecision": "second",
+                  "timeOrigin": "source_reported",
+                  "requireBalance": true,
+                  "providerGuaranteed": false,
+                  "occurrenceProviderGuaranteed": false
+                },
+                "pages": [
+                  {
+                    "pageOrdinal": 0,
+                    "responseCode": "200",
+                    "terminal": true,
+                    "rowCount": 1,
+                    "responseDigest": "sha256:T7GL3zUv7QBvfWHTdLFbzVC45LgGf-MhT2YMQWBWE10",
+                    "proofKind": "accepted-range-terminal-http-200-nonempty-item",
+                    "contractFingerprint": "sha256:Wf1hzeSXgllVKBv2tsYwZxnTQOSkpuJP3sb6tawXwbE",
+                    "preflightFingerprint": "sha256:WEMGsIQod3XRESdtm2Dmo7PJ3_eZKN7esxHQcpmkMM0",
+                    "metadataJson": "{\"itemShape\":\"array\",\"rowCount\":1,\"providerGuaranteed\":false,\"absenceAuthority\":null}"
+                  }
+                ],
+                "records": [
+                  {
+                    "occurrenceKey": "sha256:uil1anMLGhky4Kiww6d45pjnnMmS0wsgnapcmgBJUrU",
+                    "collisionKey": "sha256:zMSmLwbUw_iMn6IYIY3vzF_IFo3cAlJU6jZCeJRC9Cg",
+                    "providerKey": "sha256:mnztGdfj0ACJHdxiXmTCImjF_zCehXbd4iIrMNYLXDM",
+                    "contentHash": "sha256:4SJdx_3WwqF-JWs3edp28VzHIE4hMslR31_OnO6AbGU",
+                    "sequenceLexeme": "0",
+                    "compactJson": "{\"evidenceVersion\":\"human-attested-v1\",\"subjectDigest\":\"sha256:C9ln8r7PcF-kISj9q4jwkMfx08swLZ1eyUPLwphMKbg\",\"accountingDate\":\"2026-08-03\",\"transactionDate\":\"2026-08-03\",\"transactionTime\":\"09:08:07\",\"direction\":\"inflow\",\"amount\":{\"coefficient\":\"1234\",\"scale\":0},\"balanceAfter\":{\"coefficient\":\"5678\",\"scale\":0},\"descriptionDigest\":\"sha256:aAsXOjcad4ererLOzdPwWJKdE8BVZB30_zcpqzXDdQ0\",\"noteDigest\":\"sha256:Uo19y9hxSEXC_lcAGH4DIQ0trYSKEOS4kElVVw5ZVAA\",\"providerGuaranteed\":false}",
+                    "amount": {
+                      "coefficient": "1234",
+                      "scale": 0
+                    },
+                    "balanceAfter": {
+                      "coefficient": "5678",
+                      "scale": 0
+                    },
+                    "currency": "TWD",
+                    "description": "Synthetic salary · synthetic note",
+                    "direction": "inflow",
+                    "sourceTime": {
+                      "localDate": "2026-08-03",
+                      "localTime": "09:08:07",
+                      "timeZone": "Asia/Taipei",
+                      "epochMilliseconds": 1785719287000
+                    },
+                    "effectiveOn": "2026-08-03",
+                    "transactionDateTimeLocal": "2026-08-03T09:08:07",
+                    "occurrenceGroup": {
+                      "scopeKey": "sha256:pSiiu-Gjpba1TKOxjDUHMPpv8dYpzx6ACPB-FEtC1hw",
+                      "fingerprint": "sha256:sPILioW26SYRk7EtryDEpPzBt2G7O6GjL0ItFR9IRsg",
+                      "partitionDate": "2026-08-03",
+                      "ordinal": 1
+                    }
+                  }
+                ],
+                "occurrenceGroupCoverage": [
+                  {
+                    "scopeKey": "sha256:pSiiu-Gjpba1TKOxjDUHMPpv8dYpzx6ACPB-FEtC1hw",
+                    "startDate": "2026-03-01",
+                    "endDate": "2026-09-24",
+                    "contractVersion": "human-attested-v1"
+                  }
+                ]
+              }
+            }
+          },
+          "provider": "post"
+        },
+        {
+          "product": "current-balance",
+          "itemKey": "current-balance:domestic-deposit:9999_0000_0000_03",
+          "command": {
+            "kind": "financial.balance.capture",
+            "request": {
+              "capture": {
+                "captureId": "post-current-uuid-1",
+                "integrationNamespace": "post",
+                "sourceConnectionKey": "sha256:k4C5cEd6QkDHORWElsH67n-QI1YsWEvYl9tFx6dzOFs",
+                "identityEpoch": "sha256:cG9zdC1odW1hbi1hdHRlc3RlZC1pZGVudGl0eS1lcG9jaC12MQBwb3N0LWRvbWVzdGljLWRlcG9zaXQtaHVtYW4tYXR0ZXN0ZWQtdjEAaHVtYW4tYXR0ZXN0ZWQtdjEAc2hhMjU2OjViMjY5OGM5OThmMTMzNTQ3NmZmMWQwYmM5MDA5Mjk0YWZkYmQxODU3NmZhNzI4YzIwYTA1NjNmY2RiMzBiZjQ",
+                "stream": "domestic-deposit",
+                "recordKind": "current-deposit-balance",
+                "routeKey": "post/domestic-deposit/current-balance-v1",
+                "contractVersion": "post/current-deposit-balance-v1",
+                "subjectDigest": "sha256:C9ln8r7PcF-kISj9q4jwkMfx08swLZ1eyUPLwphMKbg",
+                "observedAt": "2026-09-25T20:00:00+08:00",
+                "scope": {
+                  "startDate": "2026-09-25",
+                  "endDate": "2026-09-25",
+                  "dateFormat": "YYYY-MM-DD",
+                  "kind": "point-in-time",
+                  "completeness": "single-page",
+                  "ruleVersion": "post/current-deposit-balance-v1",
+                  "completenessBasis": "provider-current-balance-snapshot",
+                  "contractFingerprint": "sha256:917uyR_LPTl4k2cETpyoPuWn_vecUHW2qVVsrXZ17Jk",
+                  "preflightFingerprint": "sha256:h4dv9CMM4kfkUAVmGfRsaSww1oIVhl74k8Jmtem7aH4",
+                  "sourceAccountKey": "9999_0000_0000_03"
+                },
+                "pages": [
+                  {
+                    "pageOrdinal": 0,
+                    "responseCode": "200",
+                    "rowCount": 1,
+                    "terminal": true,
+                    "metadata": {
+                      "source": "post-current-deposit-overview",
+                      "endpoint": "/pst/EsoafDispatcher",
+                      "txnCode": "EB100103",
+                      "bizCode": "getOverViewById",
+                      "pageCount": 50,
+                      "accountNumber": "9999_0000_0000_03",
+                      "balanceSourceLexeme": "5678",
+                      "effectiveAt": "2026-09-25T11:59:00.000Z",
+                      "effectiveTimeSourceField": "HTTP Date",
+                      "contractVersion": "post/current-deposit-balance-v1",
+                      "providerHttpDate": "Fri, 25 Sep 2026 11:59:00 GMT"
+                    }
+                  }
+                ],
+                "records": [
+                  {
+                    "occurrenceKey": "sha256:XeXHDOXu9AFyAC9SjrPfsGpyggHpd4UPmaBcni_gIDc",
+                    "collisionKey": "sha256:XeXHDOXu9AFyAC9SjrPfsGpyggHpd4UPmaBcni_gIDc",
+                    "providerKey": "sha256:T9azVD36iynWFUpwwWf7iBx6sYK7EnFYfW-PZ8P3JCs",
+                    "contentHash": "sha256:r81yhYosXt9GEQb8ZwXjB1iFPOJK64GGxIbq2v6_Fz8",
+                    "compact": {
+                      "source": "post",
+                      "accountNumber": "9999_0000_0000_03",
+                      "sourceAccountKey": "9999_0000_0000_03",
+                      "currency": "TWD",
+                      "balanceSourceLexeme": "5678",
+                      "effectiveAt": "2026-09-25T11:59:00.000000000Z",
+                      "effectiveTimeSourceField": "HTTP Date",
+                      "effectiveTimeSourceValue": "Fri, 25 Sep 2026 11:59:00 GMT",
+                      "sourceEvidence": {
+                        "endpoint": "/pst/EsoafDispatcher",
+                        "status": 200,
+                        "contentType": "application/json; charset=UTF-8",
+                        "cacheControl": "no-store",
+                        "txnCode": "EB100103",
+                        "bizCode": "getOverViewById",
+                        "pageCount": 50,
+                        "contractVersion": "post/current-deposit-balance-v1"
+                      },
+                      "providerHttpDate": "Fri, 25 Sep 2026 11:59:00 GMT",
+                      "sourceField": "BAL",
+                      "balanceKind": "ledger",
+                      "value": {
+                        "coefficient": "5678",
+                        "scale": 0
+                      }
+                    },
+                    "sequenceLexeme": "sha256:XeXHDOXu9AFyAC9SjrPfsGpyggHpd4UPmaBcni_gIDc",
+                    "description": null
+                  }
+                ]
+              },
+              "account": {
+                "sourceAccountKey": "9999_0000_0000_03",
+                "accountType": "depository",
+                "currency": "TWD"
+              },
+              "observations": [
+                {
+                  "observationKey": "sha256:0IEgCqbMFvqdYMm90arE_4hUoH-WKn3wYPbHy4KK4y0",
+                  "balanceKind": "ledger",
+                  "balance": {
+                    "coefficient": "5678",
+                    "scale": 0
+                  },
+                  "currency": "TWD",
+                  "effectiveAt": "2026-09-25T11:59:00.000Z",
+                  "effectiveTimeBasis": "provider-http-date",
+                  "effectiveTimeRuleVersion": "post/current-deposit-balance-v1",
+                  "evidenceSourceRecordKey": "sha256:XeXHDOXu9AFyAC9SjrPfsGpyggHpd4UPmaBcni_gIDc",
+                  "evidenceSourceField": "HTTP Date",
+                  "evidenceSourceValue": "Fri, 25 Sep 2026 11:59:00 GMT",
+                  "evidenceContractVersion": "post/current-deposit-balance-v1",
+                  "sourceOccurrenceKey": "sha256:XeXHDOXu9AFyAC9SjrPfsGpyggHpd4UPmaBcni_gIDc",
+                  "evidenceEndpoint": "https://ipost.post.gov.tw/pst/EsoafDispatcher",
+                  "evidenceResponseStatus": 200,
+                  "evidenceCachePolicy": "no-store"
+                }
+              ]
+            }
+          },
+          "provider": "post"
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "stage": "preparation",
+      "outcome": "completed",
+      "code": "input-validated"
+    },
+    {
+      "stage": "authentication",
+      "outcome": "started",
+      "code": "authentication-started"
+    },
+    {
+      "stage": "authentication",
+      "outcome": "completed",
+      "code": "authentication-completed"
+    },
+    {
+      "stage": "collection",
+      "outcome": "started",
+      "code": "deposit-collection-started",
+      "counts": {
+        "activity": "query",
+        "statementType": "deposit"
+      }
+    },
+    {
+      "stage": "collection",
+      "outcome": "advanced",
+      "code": "account-no-data",
+      "counts": {
+        "completed": 1,
+        "total": 2
+      }
+    },
+    {
+      "stage": "collection",
+      "outcome": "advanced",
+      "code": "account-no-data",
+      "counts": {
+        "completed": 2,
+        "total": 2
+      }
+    },
+    {
+      "stage": "validation",
+      "outcome": "advanced",
+      "code": "source-validation-completed",
+      "counts": {
+        "completed": 1,
+        "total": 1
+      }
+    },
+    {
+      "stage": "collection",
+      "outcome": "started",
+      "code": "current-balance-collection-started"
+    },
+    {
+      "stage": "decoding",
+      "outcome": "started",
+      "code": "current-balance-decoding-started"
+    },
+    {
+      "stage": "decoding",
+      "outcome": "completed",
+      "code": "current-balance-decoding-completed"
+    },
+    {
+      "stage": "collection",
+      "outcome": "completed",
+      "code": "current-balance-collection-completed",
+      "counts": {
+        "completed": 1,
+        "total": 1
+      }
+    },
+    {
+      "stage": "validation",
+      "outcome": "started",
+      "code": "current-balance-validation-started",
+      "counts": {
+        "completed": 0,
+        "total": 1
+      }
+    },
+    {
+      "stage": "validation",
+      "outcome": "completed",
+      "code": "current-balance-validation-completed",
+      "counts": {
+        "completed": 1,
+        "total": 1
+      }
+    },
+    {
+      "stage": "collection",
+      "outcome": "completed",
+      "code": "deposit-collection-completed",
+      "counts": {
+        "completed": 1,
+        "total": 1,
+        "statementType": "deposit"
+      }
+    },
+    {
+      "stage": "decoding",
+      "outcome": "completed",
+      "code": "deposit-source-decoding-completed",
+      "counts": {
+        "completed": 1,
+        "total": 1,
+        "statementType": "deposit"
+      }
+    },
+    {
+      "stage": "validation",
+      "outcome": "completed",
+      "code": "deposit-source-validation-completed",
+      "counts": {
+        "completed": 2,
+        "total": 2,
+        "statementType": "deposit"
+      }
+    },
+    {
+      "stage": "validation",
+      "outcome": "completed",
+      "code": "source-validation-completed",
+      "counts": {
+        "completed": 1,
+        "total": 1
+      }
+    }
+  ]
+}

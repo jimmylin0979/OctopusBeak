@@ -273,6 +273,15 @@
       }
     },
     {
+      "stage": "collection",
+      "outcome": "advanced",
+      "code": "account-no-data",
+      "counts": {
+        "completed": 1,
+        "total": 1
+      }
+    },
+    {
       "stage": "validation",
       "outcome": "advanced",
       "code": "source-validation-completed",
