@@ -368,6 +368,42 @@ function amountDirection(
 
 
 
+/**
+ * A line that passes every per-row check admission applies (width, cell types, dates, time,
+ * currency, balance, amount format) and whose amount columns hold only zeros: at least one is
+ * a well-formed 0 or 0.00 and none is a real amount. Such a line moves no money and leaves the
+ * balance as it was, so the workflow may drop it. Anything else, including a malformed amount
+ * such as 00, 0,0 or -0, is not a zero line and is left for admission to refuse.
+ */
+export function isHncbValidZeroAmountRow(values: unknown): boolean {
+  if (
+    !Array.isArray(values) ||
+    values.length !== HNCB_DOMESTIC_DEPOSIT_COLUMN_NAMES.length ||
+    values.some((value: unknown) => typeof value !== "string")
+  )
+    return false;
+  const cells = values as string[];
+  if (
+    !validCalendarDate(cells[0]) ||
+    !validCalendarDate(cells[2]) ||
+    !validSourceTime(cells[1]) ||
+    normalizedCell(cells[3]) !== "TWD" ||
+    !normalizedCell(cells[6]) ||
+    !validBalance(cells[6])
+  )
+    return false;
+  const amounts = [normalizedCell(cells[4]), normalizedCell(cells[5])];
+  return (
+    amounts.some(Boolean) &&
+    amounts.every(
+      (amount) =>
+        amount === "" || (validUnsignedAmount(amount) && !isNonZeroAmount(amount)),
+    )
+  );
+}
+
+
+
 function diagnostic(
   diagnostics: HncbDomesticDepositCaptureDiagnostic[],
   code: HncbDomesticDepositCaptureDiagnostic,

@@ -281,3 +281,44 @@ test("HNCB: lines with both amount columns non-zero or a malformed amount still 
     );
   }
 });
+
+function zeroLine(overrides: Readonly<Record<number, string>>): string[] {
+  const line = row("2026/08/04", "08:00:00", "0", "", "15000", "SYNTHETIC ZERO");
+  for (const [index, value] of Object.entries(overrides)) line[Number(index)] = value;
+  return line;
+}
+
+test("HNCB: a zero-amount line is skipped only when it passes the checks an ordinary line passes", async () => {
+  const malformedZeroLines: Array<[string, string[]]> = [
+    ["bad date", zeroLine({ 0: "2026/13/45", 2: "2026/13/45" })],
+    ["bad time", zeroLine({ 1: "25:61:00" })],
+    ["foreign currency", zeroLine({ 3: "USD" })],
+    ["empty balance", zeroLine({ 6: "" })],
+    ["too few cells", zeroLine({}).slice(0, 8)],
+    ["comma-grouped zero", zeroLine({ 4: "0,0" })],
+    ["doubled zero", zeroLine({ 4: "00" })],
+    ["negative zero", zeroLine({ 4: "-0" })],
+  ];
+  for (const [name, bad] of malformedZeroLines) {
+    // Beside ordinary lines, and alone in an account that would otherwise be left out.
+    for (const lines of [[accountARows[0]!, bad], [bad]]) {
+      await assert.rejects(
+        record("hncb-unused-golden", [{ value: accountA, label: `HNCB ${accountA}`, statement: statement(accountA, lines) }]),
+        causedBy(/HNCB domestic deposit source admission blocked/u),
+        `${name} must be refused (${lines.length} line(s))`,
+      );
+    }
+  }
+});
+
+test("HNCB: well-formed 0 and 0.00 amounts are skipped", async () => {
+  await record(
+    "hncb-zero-amount-formats-skipped",
+    [{ value: accountA, label: `HNCB ${accountA}`, statement: statement(accountA, [
+      accountARows[0]!,
+      zeroLine({ 4: "0" }),
+      zeroLine({ 4: "", 5: "0.00" }),
+    ]) }],
+    { detail: [hncbCurrentDepositDetailRow(accountA, "15000.00", "15000.00")] },
+  );
+});

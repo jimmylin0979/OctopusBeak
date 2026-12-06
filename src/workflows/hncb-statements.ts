@@ -6,6 +6,7 @@ import { parseHtmlTableMatrices } from "../lib/tabular-text.ts";
 import {
   deriveHncbDomesticDepositAccountNumberEvidence,
   admitHncbDomesticDepositCaptureEvidence,
+  isHncbValidZeroAmountRow,
   admitHncbDomesticDepositFinancialCapture,
   HNCB_DOMESTIC_DEPOSIT_COLUMN_NAMES,
   HNCB_DOMESTIC_DEPOSIT_EVIDENCE_VERSION,
@@ -217,16 +218,6 @@ export function normalizeHncbTransactionRows(rows: string[][]): string[][] {
       ),
     )
     .filter((row) => /^\d{4}\/\d{2}\/\d{2}$/.test(row[0]));
-}
-
-/**
- * A line whose amount columns hold only zeros (a 0 interest or fee line, or both columns filled
- * with 0) moves no money and leaves the balance as it was, so it carries nothing to record.
- * A malformed amount or an empty pair is not a zero line; admission still rejects those.
- */
-export function isHncbZeroAmountRow(values: readonly string[]): boolean {
-  const cells = [values[4], values[5]].map((cell) => (cell ?? "").replace(/[,\s]/gu, ""));
-  return cells.some(Boolean) && cells.every((cell) => cell === "" || /^0+(?:\.0+)?$/u.test(cell));
 }
 
 export function parseStatementExport(
@@ -860,7 +851,7 @@ export async function readHncbDepositSource(
       completed: accountIndex + 1,
       total: accounts.length,
     });
-    const rows = statement.rows.filter((values) => !isHncbZeroAmountRow(values));
+    const rows = statement.rows.filter((values) => !isHncbValidZeroAmountRow(values));
     const zeroAmountRowCount = statement.rows.length - rows.length;
     if (zeroAmountRowCount > 0)
       await product.event("collection", "advanced", "zero-amount-rows-skipped", {
