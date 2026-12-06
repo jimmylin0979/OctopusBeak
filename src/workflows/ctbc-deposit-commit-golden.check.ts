@@ -292,10 +292,7 @@ for (const [name, bad] of badZeroRows()) {
   test(`CTBC mixed account is rejected when its zero-amount line has ${name}`, async () => {
     const mixed = bad();
     const normal = account(accountB, [[detail("2026/07/21", "09:00:00", "Synthetic salary", "0", "50", "750")], "no-data"]);
-    mixed.responses[0]!.rows.unshift(
-      { ...normal.responses[0]!.rows[0]!, rowOrdinal: 0 },
-    );
-    mixed.responses[0]!.rows.forEach((row, rowOrdinal) => { row.rowOrdinal = rowOrdinal; });
+    mixed.responses[0]!.rows.unshift(normal.responses[0]!.rows[0]!);
     mixed.responses[0]!.responseShape = ctbcResponseShape({ code: "0000", rsData: { detailList: mixed.responses[0]!.rows as never, nextKey: "" } });
     await assertRefusal(
       run([mixed], [currentBalance(accountB, "700")]),
