@@ -574,6 +574,19 @@ function financialRecord(
   };
 }
 
+/**
+ * True when the row is a zero-amount line that passes the same per-row checks admission applies to every
+ * line (eight string fields, valid dates and time, readable balance, no cancellation marker). Only such a
+ * row may be skipped; any other row is left for admission to refuse.
+ */
+export function isCtbcValidZeroAmountRow(values: unknown): boolean {
+  if (!Array.isArray(values) || values.length !== 8 || values.some((item) => typeof item !== "string"))
+    return false;
+  if (!isCtbcZeroAmountLine(values)) return false;
+  const row = { rowOrdinal: 0, values } as CtbcDomesticDepositCaptureRow;
+  return financialRecord("", { rangeOrdinal: 0 } as CtbcDomesticDepositCaptureResponse, row).diagnostics.length === 0;
+}
+
 export function admitCtbcDomesticDepositFinancialCapture(
   input: CtbcDomesticDepositFinancialAdmissionInput,
 ): DepositVerdict {

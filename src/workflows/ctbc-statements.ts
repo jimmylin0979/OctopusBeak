@@ -7,7 +7,7 @@ import {
   admitCtbcDomesticDepositFinancialCapture,
   CTBC_DOMESTIC_DEPOSIT_EVIDENCE_VERSION,
   deriveCtbcDomesticDepositAccountNumberEvidence,
-  isCtbcZeroAmountLine,
+  isCtbcValidZeroAmountRow,
   type CtbcDomesticDepositCaptureEvidence,
   type CtbcDomesticDepositValidatedEvidence,
 } from "../ledger/canonical/ctbc-domestic-deposit-admission.ts";
@@ -825,6 +825,8 @@ export async function stageCtbcDeposit(
   });
   // An account whose lines are all zero-amount moves no money and has nothing to record. It is not the empty
   // account that commits source-only, so it is left out on its own, and its overview balance row with it.
+  // Every line must first pass the per-line checks admission applies; an account with an invalid line is not
+  // left out and goes to admission, which refuses it.
   const leftOut = snapshot.captures.filter(hasOnlyZeroAmountLines);
   if (leftOut.length === snapshot.captures.length)
     throw new Error(
@@ -892,7 +894,7 @@ export async function stageCtbcDeposit(
 
 function hasOnlyZeroAmountLines(observed: CtbcObservedAccountCapture): boolean {
   const rows = observed.responses.flatMap((response) => response.rows);
-  return rows.length > 0 && rows.every((row) => isCtbcZeroAmountLine(row.values));
+  return rows.length > 0 && rows.every((row) => isCtbcValidZeroAmountRow(row.values));
 }
 
 /** Collect domestic-deposit items for the App-owned financial commit. */
