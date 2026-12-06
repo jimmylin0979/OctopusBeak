@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Page } from "playwright";
+import { postDetailLinkSelector } from "./post-statements.ts";
 import { strictSourceText } from "../lib/automation/source-text.ts";
 import { ProductCollectionInterruptedError } from "../lib/automation/product-collection.ts";
 import type { WorkflowContext, WorkflowContextWith } from "../lib/automation/workflow-executor.ts";
@@ -37,7 +38,7 @@ function signedInPage(): Page {
     goto: async () => undefined,
     locator: (selector: string) => ({
       first() { return this; },
-      isVisible: async () => selector === "a.btn_td_orange_dtl:visible",
+      isVisible: async () => selector === postDetailLinkSelector(true),
     }),
     url: () => "https://ipost.post.gov.tw/pst/home.html",
   } as unknown as Page;

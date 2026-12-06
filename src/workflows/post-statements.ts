@@ -165,7 +165,7 @@ export function postRowsToStatementRows(
   accountId: string,
   rows: PostRawStatementRow[],
 ): PostStatementRow[] {
-  return rows.map((row) => {
+  return rows.filter((row) => !/^[0,.\s]*$/u.test(collapseSourceWhitespace(row.TX_AMT))).map((row) => {
     const date = postProviderDate(row.PRS_DATE);
     const time = postTime(row.TX_TIME);
     return {
@@ -199,8 +199,13 @@ function isEsoafRequest(txnCode: string, bizCode: string) {
   };
 }
 
+/**
+ * The 查詢 buttons of the passbook accounts on iPost's home: rows that carry an account number (戶數 / 帳號).
+ * The 我的定存 summary row uses the same button class but opens a time-deposit page with no statement range.
+ */
 export function postDetailLinkSelector(visibleOnly = false): string {
-  return visibleOnly ? "a.btn_td_orange_dtl:visible" : "a.btn_td_orange_dtl";
+  const link = `.css_tr:has(:text-matches("[0-9]+-[0-9]")) a.btn_td_orange_dtl`;
+  return visibleOnly ? `${link}:visible` : link;
 }
 
 function visibleDetailLinks(page: Page): Locator {
