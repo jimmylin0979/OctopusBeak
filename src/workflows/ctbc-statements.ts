@@ -7,6 +7,7 @@ import {
   admitCtbcDomesticDepositFinancialCapture,
   CTBC_DOMESTIC_DEPOSIT_EVIDENCE_VERSION,
   deriveCtbcDomesticDepositAccountNumberEvidence,
+  isCtbcZeroAmountLine,
   type CtbcDomesticDepositCaptureEvidence,
   type CtbcDomesticDepositValidatedEvidence,
 } from "../ledger/canonical/ctbc-domestic-deposit-admission.ts";
@@ -15,7 +16,7 @@ import {
 } from "../ledger/canonical/ctbc-human-attestation-contract.ts";
 import { CURRENT_DEPOSIT_BALANCE_ROUTE_CONTRACTS } from "../ledger/canonical/current-deposit-route-contracts.ts";
 import {
-  ctbcCurrentBalanceSnapshot,
+  ctbcCurrentBalanceSnapshotWithout,
   readCtbcCurrentDepositBalanceResponse,
   type CtbcCurrentDepositResponse,
   type ExistingCtbcFinancialCapture,
@@ -822,13 +823,23 @@ export async function stageCtbcDeposit(
       snapshot.output.count !== snapshot.captures.length)
       throw new Error("CTBC source has no complete selected account capture.");
   });
+  // An account whose lines are all zero-amount moves no money and has nothing to record. It is not the empty
+  // account that commits source-only, so it is left out on its own, and its overview balance row with it.
+  const leftOut = snapshot.captures.filter(hasOnlyZeroAmountLines);
+  if (leftOut.length === snapshot.captures.length)
+    throw new Error(
+      `CTBC returned only zero-amount lines for every account, so nothing was imported (accounts ending ${leftOut
+        .map((observed) => observed.accountId.slice(-4))
+        .join(", ")}).`,
+    );
+  const captures = snapshot.captures.filter((observed) => !leftOut.includes(observed));
   await product.event("validation", "started", "source-validation-started", {
     completed: 0,
-    total: snapshot.captures.length,
+    total: captures.length,
   });
   const observedAt = taipeiInstant(context.now());
   const validatedCaptures: CtbcDomesticDepositValidatedEvidence[] = [];
-  for (const observed of snapshot.captures) {
+  for (const observed of captures) {
     context.signal.throwIfAborted();
     validatedCaptures.push(await product.validate(() => {
       const admission = admitCtbcDomesticDepositCaptureEvidence(
@@ -869,13 +880,19 @@ export async function stageCtbcDeposit(
   });
   context.signal.throwIfAborted();
   await stageCanonicalDeposits(product, admissions, {
-    snapshot: ctbcCurrentBalanceSnapshot,
+    snapshot: ctbcCurrentBalanceSnapshotWithout(leftOut.map((observed) => observed.accountId)),
     acquire: readCurrentBalanceResponse,
   });
   return {
     sourceCaptureCount: validatedCaptures.length,
     rowCount: snapshot.output.rowCount,
+    ...(leftOut.length > 0 ? { counts: { skippedAccountCount: leftOut.length } } : {}),
   };
+}
+
+function hasOnlyZeroAmountLines(observed: CtbcObservedAccountCapture): boolean {
+  const rows = observed.responses.flatMap((response) => response.rows);
+  return rows.length > 0 && rows.every((row) => isCtbcZeroAmountLine(row.values));
 }
 
 /** Collect domestic-deposit items for the App-owned financial commit. */

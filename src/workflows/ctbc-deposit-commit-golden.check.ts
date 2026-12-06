@@ -178,3 +178,84 @@ test("CTBC capture with only empty accounts commits source-only and skips curren
   assert.equal(result.balanceReads, 0);
   await assertDepositCommitGolden("ctbc-all-empty-source-only", result.recorded);
 });
+
+/** The run wraps a collector failure; the reason is on the cause. */
+async function assertRefusal(attempt: Promise<unknown>, expected: RegExp): Promise<void> {
+  const error = await attempt.then(() => null, (thrown: unknown) => thrown);
+  assert.ok(error instanceof Error, "the run should have failed");
+  assert.match(`${error.message} ${String((error.cause as Error | undefined)?.message ?? "")}`, expected);
+}
+
+test("CTBC zero-amount line beside normal lines is skipped and the account still commits", async () => {
+  const result = await run([
+    account(accountA, [
+      [
+        detail("2026/07/03", "09:08:07", "Synthetic salary", "0", "1,234", "5,678"),
+        detail("2026/07/10", "10:00:00", "Synthetic zero-amount note", "0", "0", "5,678"),
+        detail("2026/07/15", "13:00:00", "Synthetic rent", "800", "0", "4,878"),
+      ],
+      [detail("2026/08/02", "10:11:12", "Synthetic transfer", "0", "122", "5,000")],
+    ]),
+  ], [currentBalance(accountA, "5000")]);
+  assert.equal(result.output.status, "financial-admitted");
+  await assertDepositCommitGolden("ctbc-zero-amount-line-skipped", result.recorded);
+});
+
+test("CTBC account whose lines are all zero-amount is left out and the other account commits, overview listing it too", async () => {
+  const result = await run([
+    account(accountA, [
+      [detail("2026/07/03", "09:08:07", "Synthetic salary", "0", "1,234", "5,678")],
+      [detail("2026/08/09", "11:22:33", "Synthetic utility", "78", "0", "5,600")],
+    ]),
+    account(accountB, [
+      [detail("2026/07/20", "08:00:00", "Synthetic zero-amount note", "0.00", "0.00", "700")],
+      "no-data",
+    ]),
+  ], [currentBalance(accountA, "5600"), currentBalance(accountB, "700")]);
+  assert.equal(result.output.status, "financial-admitted");
+  assert.equal(result.output.counts?.skippedAccountCount, 1);
+  await assertDepositCommitGolden("ctbc-zero-amount-only-account-left-out", result.recorded);
+});
+
+test("CTBC unmatched overview balance of an account that was not left out still fails", async () => {
+  await assertRefusal(
+    run([
+      account(accountA, [
+        [detail("2026/07/03", "09:08:07", "Synthetic salary", "0", "1,234", "5,678")],
+        [],
+      ]),
+    ], [currentBalance(accountA, "5678"), currentBalance(accountB, "700")]),
+    /no admitted account identity/u,
+  );
+});
+
+test("CTBC line with both amounts non-zero is still rejected", async () => {
+  await assertRefusal(
+    run([
+      account(accountA, [
+        [detail("2026/07/03", "09:08:07", "Synthetic malformed", "5", "7", "5,678")],
+        [],
+      ]),
+    ], [currentBalance(accountA, "5678")]),
+    /amount-direction-invalid/u,
+  );
+});
+
+test("CTBC line with a malformed amount is still rejected", async () => {
+  await assertRefusal(
+    run([
+      account(accountA, [
+        [detail("2026/07/03", "09:08:07", "Synthetic malformed", "abc", "0", "5,678")],
+        [],
+      ]),
+    ], [currentBalance(accountA, "5678")]),
+    /amount-direction-invalid/u,
+  );
+});
+
+test("CTBC run where every account has only zero-amount lines fails and names them", async () => {
+  await assertRefusal(
+    run([account(accountA, [[detail("2026/07/03", "09:08:07", "Synthetic zero-amount note", "0", "0", "5,678")], []])], []),
+    /only zero-amount lines.*0001/su,
+  );
+});

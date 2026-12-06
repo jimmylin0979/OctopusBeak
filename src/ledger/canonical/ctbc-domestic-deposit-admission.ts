@@ -166,6 +166,13 @@ function amountClass(value: string): "zero" | "nonzero" | "invalid" {
   if (!/^\d+(?:\.\d+)?$/.test(normalized)) return "invalid";
   return Number(normalized) === 0 ? "zero" : "nonzero";
 }
+/**
+ * A line whose outflow and inflow are both zero moves no money, so it is skipped rather than refused. Its
+ * balance still has to read as a number: the other fields are validated as for any line.
+ */
+export function isCtbcZeroAmountLine(values: readonly string[]): boolean {
+  return amountClass(values[4] ?? "") === "zero" && amountClass(values[5] ?? "") === "zero";
+}
 function cancellationMarker(values: readonly string[]): boolean {
   return /(?:沖正|沖銷|取消|更正|撤銷|reversal|reverse|cancel)/iu.test(
     values.join(" "),
@@ -487,7 +494,7 @@ function financialRecord(
       : outflowClass === "zero" && inflowClass === "nonzero"
         ? "inflow"
         : null;
-  if (!direction) diagnostics.push("amount-direction-invalid");
+  if (!direction && !isCtbcZeroAmountLine(cells)) diagnostics.push("amount-direction-invalid");
   if (cancellationMarker([cells[3] ?? "", cells[7] ?? ""]))
     diagnostics.push("cancellation-unsupported");
   const amount = direction
