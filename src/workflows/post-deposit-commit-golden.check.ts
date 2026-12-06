@@ -147,7 +147,34 @@ test("Post account with no statement lines is left out and the other account sti
   ], [currentBalance(accountA, "5678")]);
   assert.equal(result.error, null);
   assert.equal(result.output?.status, "financial-admitted");
+  assert.equal(result.output?.counts?.skippedAccountCount, 1, "the run result reports the account it left out");
   await assertDepositCommitGolden("post-empty-account-left-out", result.recorded);
+});
+
+test("Post empty account that the overview also lists is left out and the other account commits", async (t) => {
+  const result = await run(t, [
+    statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+    statement(accountB, undefined),
+  ], [currentBalance(accountA, "5678"), currentBalance(accountB, "0")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+  await assertDepositCommitGolden("post-empty-account-with-overview-balance-left-out", result.recorded);
+});
+
+test("Post unmatched overview balance of an account that was not left out still fails", async (t) => {
+  const result = await run(t, [
+    statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+  ], [currentBalance(accountA, "5678"), currentBalance(accountB, "0")]);
+  assert.match(result.error ?? "", /without an existing admitted identity/u);
+});
+
+test("Post run where only the empty account has an overview balance row still completes", async (t) => {
+  const result = await run(t, [
+    statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+    statement(accountB, undefined),
+  ], [currentBalance(accountB, "0")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
 });
 
 test("Post run where every account has no statement lines fails and names them", async (t) => {

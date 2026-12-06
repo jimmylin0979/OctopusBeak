@@ -26,7 +26,7 @@ import { frameScope, type FrameScope } from "./frame-scope.ts";
 import { signIn, type FormPlan } from "./sign-in.ts";
 import { admitDeposit, stageCanonicalDeposits, type DepositAdmission } from "./canonical-deposit-staging.ts";
 import {
-  postCurrentBalanceSnapshot,
+  postCurrentBalanceSnapshotWithout,
   readPostCurrentDepositBalanceResponse,
   type ExistingPostCurrentDepositFinancialCapture,
   type PostCurrentDepositResponse,
@@ -655,12 +655,13 @@ export async function stagePostDeposit(
   // The overview response is staged before opening the execution run. Each
   // row still commits only after its statement identity item has committed.
   await stageCanonicalDeposits(product, admissions, {
-    snapshot: postCurrentBalanceSnapshot,
+    snapshot: postCurrentBalanceSnapshotWithout(leftOut.map((statement) => statement.accountId)),
     acquire: readCurrentBalanceResponse,
   });
   return {
     sourceCaptureCount: statements.length,
     rowCount: statements.reduce((sum, statement) => sum + statement.rows.length, 0),
+    ...(leftOut.length > 0 ? { counts: { skippedAccountCount: leftOut.length } } : {}),
   };
 }
 
@@ -715,7 +716,7 @@ async function runPostWorkflow(
       deposit: async (product): Promise<ProductCollectionSummary> => {
         const collected = await collectDeposit(page, input, context, product);
         // Every admitted account is one source capture.
-        return { ...collected, counts: { accountCount: collected.sourceCaptureCount } };
+        return { ...collected, counts: { ...collected.counts, accountCount: collected.sourceCaptureCount } };
       },
     });
     return productRunResult(summary);
