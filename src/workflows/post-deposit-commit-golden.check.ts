@@ -140,14 +140,19 @@ test("Post current balance rows cover only some admitted accounts", async (t) =>
   await assertDepositCommitGolden("post-partial-current-balances", result.recorded);
 });
 
-test("Post empty capture is rejected at source admission, not committed source-only", async (t) => {
+test("Post account with no statement lines is left out and the other account still commits", async (t) => {
   const result = await run(t, [
     statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
     statement(accountB, undefined),
   ], [currentBalance(accountA, "5678")]);
-  assert.match(result.error ?? "", /source admission blocked/u);
-  assert.equal(result.errorCode, "source-validation-failed");
-  await assertDepositCommitGolden("post-empty-capture-rejected", { error: result.error, ...result.recorded });
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+  await assertDepositCommitGolden("post-empty-account-left-out", result.recorded);
+});
+
+test("Post run where every account has no statement lines fails and names them", async (t) => {
+  const result = await run(t, [statement(accountA, undefined), statement(accountB, undefined)], []);
+  assert.match(result.error ?? "", /no statement lines.*0001, 0002/su);
 });
 
 test("Post unknown-direction row is rejected because row-direction-unknown never arrives alone", async (t) => {

@@ -603,9 +603,26 @@ export async function stagePostDeposit(
   product: ProductCollectionHandle,
   readCurrentBalanceResponse: PostReadCurrentDepositBalanceResponse,
 ): Promise<ProductCollectionSummary> {
-  const { observedAt, statements } = snapshot;
-  if (statements.length === 0)
+  const { observedAt } = snapshot;
+  if (snapshot.statements.length === 0)
     throw new Error("No Post accounts reached a terminal source result.");
+  // A reply without any ITEM carries no proof that the account is empty, and admission refuses it as an
+  // unproven empty scope. Refusing the whole run for it would also lose every account that did return lines,
+  // so such an account is left out on its own and named in the event, never committed as empty.
+  const statements = snapshot.statements.filter((statement) => statement.itemShape !== "absent");
+  const leftOut = snapshot.statements.filter((statement) => statement.itemShape === "absent");
+  for (const index of leftOut.keys()) {
+    await product.event("collection", "advanced", "account-no-data", {
+      completed: index + 1,
+      total: leftOut.length,
+    });
+  }
+  if (statements.length === 0)
+    throw new Error(
+      `Post returned no statement lines for any account, so nothing was imported (accounts ending ${leftOut
+        .map((statement) => statement.accountId.slice(-4))
+        .join(", ")}).`,
+    );
   const captures: PostDomesticDepositValidatedEvidence[] = [];
   for (const [index, statement] of statements.entries()) {
     context.signal.throwIfAborted();
