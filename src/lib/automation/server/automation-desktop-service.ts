@@ -17,6 +17,7 @@ import {
   automationRuntimeFatalDetails,
 } from "../runtime-invariants.ts";
 import { isValidExternalPrerequisiteMetadata } from "../external-prerequisite.ts";
+import { attachedPreviewSource, attachedStatementType } from "../../preview-sources/attached-products.ts";
 import { isStatementSelectionGroup, selectStatementTypes } from "../statement-selection.ts";
 import type { AutomationRuntime, AutomationStartResult } from "./automation-runtime.ts";
 import {
@@ -229,7 +230,14 @@ export function automationSaveCredentials(
   const nextSettings = { ...settings.read(), ...split.settings };
   for (const group of AUTOMATION_CREDENTIAL_GROUPS) {
     if (!isStatementSelectionGroup(group)) continue;
-    const selection = selectStatementTypes(group, nextSettings, "strict");
+    // Validate against every type the group can hold, attached preview products
+    // included: a saved selection must survive the preview toggle, and one
+    // unrecognised stored id must not block saving unrelated credentials.
+    const attached = attachedPreviewSource(group.id);
+    const known = attached
+      ? { ...group, statementTypes: [...group.statementTypes, ...attached.products.filter((product) => !group.statementTypes.some((type) => type.id === product)).map(attachedStatementType)] }
+      : group;
+    const selection = selectStatementTypes(known, nextSettings, "strict");
     if (Object.hasOwn(split.settings, group.statementSelectionKey)) {
       nextSettings[group.statementSelectionKey] =
         selection.selectedIds.join(",");

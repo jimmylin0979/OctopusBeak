@@ -181,3 +181,29 @@ test("Fubon statement subset round-trips through settings and desktop model", as
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("saving credentials keeps an attached preview product in a verified source's statement selection", async () => {
+  const root = await mkdtemp(join(tmpdir(), "automation-attached-selection-"));
+  const credentials = credentialStoreForCheck(join(root, "credentials.json"));
+  const settings = settingsStoreForCheck(join(root, "settings.json"));
+  try {
+    const saved = automationSaveCredentials(credentials, settings, {
+      LIBRETTO_CLOUD_ESUN_ENABLED: "true",
+      LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES: "credit_card,deposit",
+    });
+    assert.equal(saved.saved, true);
+    assert.equal(settings.read().LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES, "credit_card,deposit");
+    // A stored deposit selection must not block saving an unrelated credential.
+    assert.equal(
+      automationSaveCredentials(credentials, settings, { LIBRETTO_CLOUD_ESUN_PASSWORD: "changed" }).saved,
+      true,
+    );
+    assert.equal(settings.read().LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES, "credit_card,deposit");
+    assert.throws(
+      () => automationSaveCredentials(credentials, settings, { LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES: "credit_card,bogus" }),
+      /Unknown ESun statement type: bogus/u,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
