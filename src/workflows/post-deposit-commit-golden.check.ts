@@ -141,6 +141,41 @@ test("Post current balance rows cover only some admitted accounts", async (t) =>
   await assertDepositCommitGolden("post-partial-current-balances", result.recorded);
 });
 
+test("Post account whose only lines are zero-amount is left out and the other account still commits", async (t) => {
+  const result = await run(t, [
+    statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+    statement(accountB, [
+      raw("20260720", "080000", "Synthetic interest", "+", "0.00", "700"),
+      raw("20260721", "080000", "Synthetic fee", "-", "0.00", "700"),
+    ]),
+  ], [currentBalance(accountA, "5678")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+  await assertDepositCommitGolden("post-zero-amount-only-account-left-out", result.recorded);
+});
+
+test("Post single zero-amount line object is also left out", async (t) => {
+  const single = statement(accountB, undefined);
+  const zero = parsePostStatementResponse({
+    payload: [
+      { header: { EndBracket: false, OutputType: "Screen" }, body: { host_rs_1: { ITEM: raw("20260720", "080000", "Synthetic interest", "+", "0.00", "700") } } },
+      { header: { EndBracket: false, OutputType: "EndBracket" }, body: { result: "success" } },
+    ],
+    requestPostData: JSON.stringify({
+      header: { TxnCode: "EB100200", BizCode: "inquire" },
+      body: { _USER_ID: accountB, DATE: "20260301", END_DATE: "20260924" },
+    }),
+  });
+  assert.equal(single.itemShape, "absent");
+  assert.equal(zero.itemShape, "single");
+  const result = await run(t, [
+    statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+    zero,
+  ], [currentBalance(accountA, "5678")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+});
+
 test("Post empty capture is rejected at source admission, not committed source-only", async (t) => {
   const result = await run(t, [
     statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),

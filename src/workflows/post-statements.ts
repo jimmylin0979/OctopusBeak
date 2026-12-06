@@ -70,6 +70,8 @@ export type PostQueriedStatement = {
   httpStatus: number;
   itemShape: "array" | "single" | "absent";
   rows: PostStatementRow[];
+  /** The provider returned lines, but every one had a zero amount, so there is nothing to record. */
+  zeroAmountLinesOnly?: true;
 };
 
 /** The EsoafDispatcher POST that answers one account's statement inquiry. */
@@ -460,9 +462,11 @@ export function parsePostStatementResponse(acquired: PostStatementReply): PostQu
   const items = isRecord(hostRows)
     ? hostRows.ITEM
     : undefined;
+  const rawRows = requireCompletePostStatementRows(items);
+  const accountId = collapseSourceWhitespace(request.body._USER_ID);
+  const rows = postRowsToStatementRows(accountId, rawRows);
   const startDate = postProviderDate(request.body.DATE);
   const endDate = postProviderDate(request.body.END_DATE);
-  const accountId = collapseSourceWhitespace(request.body._USER_ID);
   return {
     accountId,
     queryPeriods: [`${startDate}~${endDate}`],
@@ -475,10 +479,8 @@ export function parsePostStatementResponse(acquired: PostStatementReply): PostQu
         : Array.isArray(items)
           ? "array"
           : "single",
-    rows: postRowsToStatementRows(
-      accountId,
-      requireCompletePostStatementRows(items),
-    ),
+    rows,
+    ...(rows.length === 0 && rawRows.length > 0 ? { zeroAmountLinesOnly: true as const } : {}),
   };
 }
 
@@ -608,7 +610,12 @@ export async function stagePostDeposit(
   product: ProductCollectionHandle,
   readCurrentBalanceResponse: PostReadCurrentDepositBalanceResponse,
 ): Promise<ProductCollectionSummary> {
-  const { observedAt, statements } = snapshot;
+  const { observedAt } = snapshot;
+  // An account whose lines were all zero-amount has nothing to record. Its lines were present, so it is
+  // not the unproven empty scope admission refuses; it is simply left out, like any account without movement.
+  const statements = snapshot.statements.filter(
+    (statement) => !statement.zeroAmountLinesOnly,
+  );
   if (statements.length === 0)
     throw new Error("No Post accounts reached a terminal source result.");
   const captures: PostDomesticDepositValidatedEvidence[] = [];
