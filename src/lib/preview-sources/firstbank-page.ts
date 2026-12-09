@@ -18,6 +18,7 @@ const CARD_HOME_PATH = /^\/netbank\/1\/01\.jsp$/u;
 const cardQueryPath = (code = "\\d{4}") => new RegExp(`^/cmsweb/(?:common|detail)/sendcmsqry${code}$`, "u");
 const CARD_QUERY_PATH = cardQueryPath();
 const CARD_MEMBER_LOGOUT_PATH = /^\/cmsweb\/home\/logout$/u;
+// The bill-date list was seen only under Common, so it is not widened with the others.
 const BILL_DATES_PATH = /^\/cmsweb\/common\/sendcmsqry9999$/u;
 // The service overview's own links: 帳單查詢 (F1632), 近期繳款 (F1633), 未出帳消費 (F1634).
 const CARD_FUNCTIONS = [

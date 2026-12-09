@@ -48,6 +48,7 @@ const FRAMESET = `<html><body><script>
 // The card member system's host is synthetic: the driver accepts card paths from any First Bank host.
 const CARD_ORIGIN = "https://card.firstbank.com.tw";
 type CardMode = "cards" | "detail-paths" | "no-bill-dates" | "member-logout" | "no-card-notice" | "no-card-dialog";
+type StopMode = Exclude<CardMode, "cards" | "detail-paths">;
 
 const cardHomePage = (mode: CardMode) => mode === "no-card-notice"
   ? '<html><body><div id="tFunc">首頁</div><div id="alertMsgContent">您目前沒有本行信用卡</div></body></html>'
@@ -61,7 +62,7 @@ const cardQueryPage = (...codes: readonly string[]) => `<html><body><script>(asy
   for (const code of ${JSON.stringify(codes)}) await fetch("/cmsweb/Common/sendCMSQRY" + code, { method: "POST" });
 })();</script></body></html>`;
 
-// The live card member system answers 近期繳款 and 未出帳消費 from /cmsweb/Detail/, not /cmsweb/Common/; /cmsweb/Other/ is a decoy directory.
+// The live card member system answers 近期繳款 from /cmsweb/Detail/, not /cmsweb/Common/; /cmsweb/Other/ is a decoy directory.
 const cardQueryPaths = (...paths: readonly string[]) => `<html><body><script>(async () => {
   for (const path of ${JSON.stringify(paths)}) await fetch(path, { method: "POST" });
 })();</script></body></html>`;
@@ -199,13 +200,13 @@ test("a MULTI_SESSION_LOGIN page, a login popup, and a takeover confirm each end
 });
 
 test("the card pages stop at an empty bill-date list, the card member logout, or a no-card message", async () => {
-  const cases: Record<Exclude<CardMode, "cards" | "detail-paths">, readonly [readonly string[], string | null]> = {
+  const cases: Record<StopMode, readonly [readonly string[], string | null]> = {
     "no-bill-dates": [["/cmsweb/Common/sendCMSQRY9999", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0008"], null],
     "member-logout": [["/cmsweb/Home/Logout"], null],
     "no-card-notice": [[], "您目前沒有本行信用卡"],
     "no-card-dialog": [[], "您目前沒有本行信用卡"],
   };
-  for (const [mode, [endpoints, notice]] of Object.entries(cases) as [Exclude<CardMode, "cards" | "detail-paths">, readonly [readonly string[], string | null]][]) {
+  for (const [mode, [endpoints, notice]] of Object.entries(cases) as [StopMode, readonly [readonly string[], string | null]][]) {
     await withFixture("ok", async (context, site) => {
       const cards = await playwrightFirstbankPage(context, FIRSTBANK_LOGIN_URL, async (page) => {
         await page.captchaImage();
