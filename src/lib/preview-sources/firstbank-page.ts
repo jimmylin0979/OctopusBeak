@@ -14,15 +14,16 @@ const OVERVIEW_PATH = /^\/netbank\/ajax\/acntreview1\.html$/u;
 const HISTORY_PATH = /^\/netbank\/2\/010103(?:\.html?)?$/u;
 const FRAMESET_PATH = /^\/netbank\/frame\.html$/u;
 const CARD_HOME_PATH = /^\/netbank\/1\/01\.jsp$/u;
-// The live card member system serves the bill-date list from /cmsweb/Common/ and the payment query from /cmsweb/Detail/.
-const CARD_QUERY_PATH = /^\/cmsweb\/(?:common|detail)\/sendcmsqry\d{4}$/u;
+// The card member system serves the bill-date list from /cmsweb/Common/ and the payment query from /cmsweb/Detail/.
+const cardQueryPath = (code = "\\d{4}") => new RegExp(`^/cmsweb/(?:common|detail)/sendcmsqry${code}$`, "u");
+const CARD_QUERY_PATH = cardQueryPath();
 const CARD_MEMBER_LOGOUT_PATH = /^\/cmsweb\/home\/logout$/u;
 const BILL_DATES_PATH = /^\/cmsweb\/common\/sendcmsqry9999$/u;
 // The service overview's own links: 帳單查詢 (F1632), 近期繳款 (F1633), 未出帳消費 (F1634).
 const CARD_FUNCTIONS = [
-  { func: "F1632", path: /^\/cmsweb\/(?:common|detail)\/sendcmsqry0014$/u },
-  { func: "F1633", path: /^\/cmsweb\/(?:common|detail)\/sendcmsqry0006$/u },
-  { func: "F1634", path: /^\/cmsweb\/(?:common|detail)\/sendcmsqry0008$/u },
+  { func: "F1632", path: cardQueryPath("0014") },
+  { func: "F1633", path: cardQueryPath("0006") },
+  { func: "F1634", path: cardQueryPath("0008") },
 ] as const;
 const SIGNED_IN_MARKER = "#btnOpen, #tFunc";
 const DEPOSIT_TRIGGER = "#btnOpen a, #overview-account a[onclick*=\"chgAcntReviewType('1')\"], a[href=\"#tab1\"]";

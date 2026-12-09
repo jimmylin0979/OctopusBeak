@@ -130,7 +130,7 @@ function htmlRows(html: string): HtmlRow[] {
 const isResultRow = (row: HtmlRow) => /(?:^|\s)ResultContent(?:\s|$)/iu.test(row.rowClass);
 const isBlank = (value: string | undefined) => value === undefined || /^[\s\-—–－﹣]*$/u.test(value);
 const NO_DATA = /查無(?:資料|符合)|無符合資料|沒有資料|no\s+data|no\s+records?/iu;
-// Not observed on First Bank: any next-page or row-limit notice means the page shows a partial list.
+// Any next-page or row-limit notice in the page text means a partial list. Script and style text is not page text (see plainText).
 const TRUNCATED = /下一頁|下頁|次頁|更多資料|超過\s*\d*\s*筆|僅(?:顯示|提供)\s*\d*\s*筆|next\s+page/iu;
 
 const label = (cell: string) => cell.toLowerCase().replace(/[\s:：()（）【】「」、,./\\_-]+/gu, "");
