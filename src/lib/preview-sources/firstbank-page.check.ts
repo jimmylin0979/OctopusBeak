@@ -47,7 +47,7 @@ const FRAMESET = `<html><body><script>
 
 // The card member system's host is synthetic: the driver accepts card paths from any First Bank host.
 const CARD_ORIGIN = "https://card.firstbank.com.tw";
-type CardMode = "cards" | "no-bill-dates" | "member-logout" | "no-card-notice" | "no-card-dialog";
+type CardMode = "cards" | "detail-paths" | "no-bill-dates" | "member-logout" | "no-card-notice" | "no-card-dialog";
 
 const cardHomePage = (mode: CardMode) => mode === "no-card-notice"
   ? '<html><body><div id="tFunc">首頁</div><div id="alertMsgContent">您目前沒有本行信用卡</div></body></html>'
@@ -59,6 +59,11 @@ const cardHomePage = (mode: CardMode) => mode === "no-card-notice"
 
 const cardQueryPage = (...codes: readonly string[]) => `<html><body><script>(async () => {
   for (const code of ${JSON.stringify(codes)}) await fetch("/cmsweb/Common/sendCMSQRY" + code, { method: "POST" });
+})();</script></body></html>`;
+
+// The live card member system answers 近期繳款 and 未出帳消費 from /cmsweb/Detail/, not /cmsweb/Common/; /cmsweb/Other/ is a decoy directory.
+const cardQueryPaths = (...paths: readonly string[]) => `<html><body><script>(async () => {
+  for (const path of ${JSON.stringify(paths)}) await fetch(path, { method: "POST" });
 })();</script></body></html>`;
 
 const cms = (code: string, content: unknown) => JSON.stringify({ HEAD: { MSGID: `CMSQRY${code}`, RETURNCODE: "0000" }, CONTENT: content });
@@ -91,14 +96,20 @@ async function withFixture<T>(answer: LoginAnswer, run: (context: PreviewWorkflo
       site.requests.push(`${request.method()} card${pathname}`);
       switch (pathname) {
         case "/cmsweb/Detail/BillingQuery":
-          return route.fulfill(html(cards === "member-logout" ? '<script>location.href = "/cmsweb/Home/Logout";</script>' : cardQueryPage("9999", ...(cards === "no-bill-dates" ? [] : ["0014"]))));
-        case "/cmsweb/Detail/Payment": return route.fulfill(html(cardQueryPage("0006", "0006")));
-        case "/cmsweb/Detail/Unbilled": return route.fulfill(html(cardQueryPage("0008")));
+          return route.fulfill(html(cards === "member-logout" ? '<script>location.href = "/cmsweb/Home/Logout";</script>' : cardQueryPage("9999", ...(cards === "no-bill-dates" || cards === "detail-paths" ? [] : ["0014"]))));
+        case "/cmsweb/Detail/Payment":
+          return route.fulfill(html(cards === "detail-paths"
+            ? cardQueryPaths("/cmsweb/Other/sendCMSQRY0006", "/cmsweb/Detail/sendCMSQRY0006", "/cmsweb/Detail/sendCMSQRY0006")
+            : cardQueryPage("0006", "0006")));
+        case "/cmsweb/Detail/Unbilled": return route.fulfill(html(cards === "detail-paths" ? cardQueryPaths("/cmsweb/Detail/sendCMSQRY0008") : cardQueryPage("0008")));
         case "/cmsweb/Home/Logout": return route.fulfill(html("<html><body>您已登出信用卡會員服務系統</body></html>"));
-        case "/cmsweb/Common/sendCMSQRY9999": return route.fulfill(json(cms("9999", cards === "no-bill-dates" ? { ResultCount: "0", Result: "" } : { ResultCount: "1", Result: "2026/09/07" })));
+        case "/cmsweb/Common/sendCMSQRY9999": return route.fulfill(json(cms("9999", cards === "no-bill-dates" || cards === "detail-paths" ? { ResultCount: "0", Result: "" } : { ResultCount: "1", Result: "2026/09/07" })));
         case "/cmsweb/Common/sendCMSQRY0014": return route.fulfill(json(cms("0014", { BillRecords: [] })));
         case "/cmsweb/Common/sendCMSQRY0006": return route.fulfill(json(cms("0006", { Records: [] })));
         case "/cmsweb/Common/sendCMSQRY0008": return route.fulfill(json(cms("0008", { Records: [] })));
+        case "/cmsweb/Detail/sendCMSQRY0006": return route.fulfill(json(cms("0006", { Records: [] })));
+        case "/cmsweb/Detail/sendCMSQRY0008": return route.fulfill(json(cms("0008", { Records: [] })));
+        case "/cmsweb/Other/sendCMSQRY0006": return route.fulfill(json(cms("0006", { Records: [{ PayDate: "2026/01/01", Amount: "1" }] })));
         default: return route.abort();
       }
     }
@@ -188,13 +199,13 @@ test("a MULTI_SESSION_LOGIN page, a login popup, and a takeover confirm each end
 });
 
 test("the card pages stop at an empty bill-date list, the card member logout, or a no-card message", async () => {
-  const cases: Record<Exclude<CardMode, "cards">, readonly [readonly string[], string | null]> = {
+  const cases: Record<Exclude<CardMode, "cards" | "detail-paths">, readonly [readonly string[], string | null]> = {
     "no-bill-dates": [["/cmsweb/Common/sendCMSQRY9999", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0008"], null],
     "member-logout": [["/cmsweb/Home/Logout"], null],
     "no-card-notice": [[], "您目前沒有本行信用卡"],
     "no-card-dialog": [[], "您目前沒有本行信用卡"],
   };
-  for (const [mode, [endpoints, notice]] of Object.entries(cases) as [Exclude<CardMode, "cards">, readonly [readonly string[], string | null]][]) {
+  for (const [mode, [endpoints, notice]] of Object.entries(cases) as [Exclude<CardMode, "cards" | "detail-paths">, readonly [readonly string[], string | null]][]) {
     await withFixture("ok", async (context, site) => {
       const cards = await playwrightFirstbankPage(context, FIRSTBANK_LOGIN_URL, async (page) => {
         await page.captchaImage();
@@ -207,4 +218,18 @@ test("the card pages stop at an empty bill-date list, the card member logout, or
         assert.ok(!site.requests.some((request) => /Detail\/(?:Payment|Unbilled)/u.test(request)), `${mode} opens no further card function`);
     }, mode);
   }
+});
+
+test("card query responses are captured from the /cmsweb/Common/ and /cmsweb/Detail/ directories only", async () => {
+  await withFixture("ok", async (context) => {
+    const cards = await playwrightFirstbankPage(context, FIRSTBANK_LOGIN_URL, async (page) => {
+      await page.captchaImage();
+      await page.signIn(credentials);
+      return page.cardPages();
+    });
+    assert.deepEqual(cards.captures.map(({ endpoint, status }) => [endpoint, status]), [
+      ["/cmsweb/Common/sendCMSQRY9999", 200], ["/cmsweb/Detail/sendCMSQRY0006", 200], ["/cmsweb/Detail/sendCMSQRY0006", 200], ["/cmsweb/Detail/sendCMSQRY0008", 200],
+    ], "the Detail responses are the card functions' answers, and a query from another directory is not captured");
+    assert.equal(cards.notice, null);
+  }, "detail-paths");
 });

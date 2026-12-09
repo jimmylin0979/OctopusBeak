@@ -111,6 +111,8 @@ const ENTITIES: Readonly<Record<string, string>> = { nbsp: " ", amp: "&", lt: "<
 function plainText(html: string): string {
   return html
     .replace(/<!--[\s\S]*?-->/gu, " ")
+    // Page code is not page text: the history page's own script holds a "more data" alert that would read as a truncation notice.
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/giu, " ")
     .replace(/<[^>]+>/gu, " ")
     .replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/giu, (entity, decimal?: string, hex?: string, name?: string) =>
       decimal ? String.fromCodePoint(Number(decimal)) : hex ? String.fromCodePoint(Number.parseInt(hex, 16)) : ENTITIES[name!.toLowerCase()] ?? entity)
