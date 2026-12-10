@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TRANSACTION_TAXONOMY_PACKAGE_V1 } from "../canonical/transaction-taxonomy.ts";
 import { createTestPGlite } from "./baseline-test-template.ts";
+import { derivedEnrichmentEmissions, undeclaredEmissions } from "./derived-enrichment-emissions-fixture.ts";
+import { BANK, CATHAY, rewindToPreviousProducerVersions, storeDeclarations } from "./previous-producer-versions-fixture.ts";
 import { installFinancialStore } from "./store-layout.ts";
 
 test("a store holds every producer compatibility row the package defines, and reopening adds none", async () => {
@@ -21,7 +23,7 @@ test("a store holds every producer compatibility row the package defines, and re
   }
 });
 
-test("a store holds every producer version and automatic route the package defines", async () => {
+test("a store holds every producer version the package defines, and its active routes are the package's routes", async () => {
   const database = await createTestPGlite("ledger");
   const store = await installFinancialStore(database);
   try {
@@ -30,11 +32,11 @@ test("a store holds every producer version and automatic route the package defin
     assert.deepEqual(
       new Set(versions.rows.map((row) => `${row.producer_id}@${row.producer_version}:${Number(row.confidence_threshold_basis_points)}`)),
       new Set(TRANSACTION_TAXONOMY_PACKAGE_V1.producerVersions.map((row) => `${row.producerId}@${row.producerVersion}:${row.confidenceThresholdBasisPoints}`)));
-    const routes = await store.query<{ route_id: string; scope_key: string | null; producer_id: string; producer_version: string; field_name: string }>(
-      "SELECT route_id, scope_key, producer_id, producer_version, field_name FROM automatic_enrichment_authority_routes");
+    const routes = await store.query<{ route_id: string; scope_key: string | null; producer_id: string; producer_version: string; field_name: string; origin_policy: string }>(
+      "SELECT route_id, scope_key, producer_id, producer_version, field_name, origin_policy FROM automatic_enrichment_authority_routes WHERE valid_to_commit_sequence IS NULL");
     assert.deepEqual(
-      new Set(routes.rows.map((row) => [row.route_id, row.scope_key, row.producer_id, row.producer_version, row.field_name].join("|"))),
-      new Set(TRANSACTION_TAXONOMY_PACKAGE_V1.automaticRoutes.map((row) => [row.routeId, row.scopeKey, row.producerId, row.producerVersion, row.field].join("|"))));
+      new Set(routes.rows.map((row) => [row.route_id, row.scope_key, row.producer_id, row.producer_version, row.field_name, row.origin_policy].join("|"))),
+      new Set(TRANSACTION_TAXONOMY_PACKAGE_V1.automaticRoutes.map((row) => [row.routeId, row.scopeKey, row.producerId, row.producerVersion, row.field, row.originPolicy].join("|"))));
   } finally {
     await store.close();
   }
@@ -125,6 +127,32 @@ test("a store installed before the interest-and-fees category gains the code, it
   }
 });
 
+test("a store installed before Fubon's and HNCB's labels gains the bank producer's transfer and bill outputs on open (ADR 0173)", async () => {
+  const database = await createTestPGlite("ledger");
+  const store = await installFinancialStore(database);
+  try {
+    const outputs = ["transfer", "payment.bill"];
+    const rows = () => store.query<{ output_code: string; evidence_kinds_json: string }>(
+      `SELECT output_code, evidence_kinds_json FROM taxonomy_producer_compatibility
+        WHERE producer_id = $1 AND field_name = 'kind' AND output_code = ANY($2::text[]) ORDER BY output_code`,
+      ["bank/deposit-kind-enrichment", outputs]);
+    await store.query("ALTER TABLE taxonomy_producer_compatibility DISABLE TRIGGER USER");
+    await store.query("DELETE FROM taxonomy_producer_compatibility WHERE producer_id = $1 AND output_code = ANY($2::text[])",
+      ["bank/deposit-kind-enrichment", outputs]);
+    await store.query("ALTER TABLE taxonomy_producer_compatibility ENABLE TRIGGER USER");
+    await store.query("DELETE FROM pglite_operational_migrations WHERE migration_key = $1", ["taxonomy-bank-label-kinds-v1"]);
+    assert.equal((await rows()).rows.length, 0);
+
+    await installFinancialStore(database);
+    assert.deepEqual((await rows()).rows, [
+      { output_code: "payment.bill", evidence_kinds_json: '["bank-rule"]' },
+      { output_code: "transfer", evidence_kinds_json: '["bank-rule"]' },
+    ]);
+  } finally {
+    await store.close();
+  }
+});
+
 test("a fresh store holds every Personal Category, localization and applicability row the package defines", async () => {
   const database = await createTestPGlite("ledger");
   const store = await installFinancialStore(database);
@@ -163,6 +191,26 @@ test("a store installed before card interest and fee Kinds gains their compatibi
       { output_code: "fee.card", evidence_kinds_json: '["bank-rule"]' },
       { output_code: "interest.charged", evidence_kinds_json: '["bank-rule"]' },
     ]);
+  } finally {
+    await store.close();
+  }
+});
+
+test("a store with no commits, installed before bank v5 and Cathay v2, hands their Kind routes over at commit 2 (issue #601)", async () => {
+  const database = await createTestPGlite("ledger");
+  const store = await installFinancialStore(database);
+  try {
+    await rewindToPreviousProducerVersions(store);
+    const kindRoutes = async () => new Set((await store.query<{ producer_version: string; valid_from: string; valid_to: string | null }>(
+      `SELECT producer_version, valid_from_commit_sequence::text AS valid_from, valid_to_commit_sequence::text AS valid_to
+         FROM automatic_enrichment_authority_routes WHERE field_name = 'kind' AND producer_id IN ($1, $2)`,
+      [BANK, CATHAY])).rows.map((row) => `${row.producer_version}:${row.valid_from}-${row.valid_to ?? ""}`));
+    assert.deepEqual(await kindRoutes(), new Set(["v4:1-", "v1:1-"]));
+    assert.equal((await store.query("SELECT 1 FROM canonical_commits")).rows.length, 0);
+
+    await installFinancialStore(database);
+    assert.deepEqual(await kindRoutes(), new Set(["v4:1-2", "v1:1-2", "v5:2-", "v2:2-"]));
+    assert.deepEqual(undeclaredEmissions(derivedEnrichmentEmissions(), await storeDeclarations(store)), []);
   } finally {
     await store.close();
   }

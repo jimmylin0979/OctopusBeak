@@ -1,10 +1,7 @@
 import type {
-  CaptchaImagePreprocessingMode,
   CaptchaOcrAttemptStrategy,
-  CaptchaOcrPageSegmentationMode,
   ChallengeCharacterSet,
   HumanAssistanceContract,
-  SolveAcceptancePolicy,
 } from "../human-assistance.ts";
 import { resolveHumanAssistanceSolverMetadata } from "../human-assistance.ts";
 import {
@@ -20,6 +17,7 @@ import {
   type VerificationSolver,
 } from "./verification-solver.ts";
 import { localVerificationSolver } from "./local-verification-solver.ts";
+import { appDdddocrRecognizer } from "./ddddocr-worker-recognizer.ts";
 import { automationViewer, type PageForRun } from "./automation-viewer.ts";
 import { createProviderVerificationHost } from "./provider-verification.ts";
 import type { AutomationTask } from "./tasks.ts";
@@ -61,8 +59,13 @@ export type VerificationRoutingSeams = {
   onChallengeCaptured: () => void | Promise<void>;
 };
 
-/** The App's local solver, shared by every route that has no other. */
-export const appVerificationSolver: VerificationSolver = localVerificationSolver();
+/**
+ * The App's local solver, shared by every route that has no other. Its
+ * ddddocr attempts run in the process's ddddocr worker thread (ADR 0165).
+ */
+export const appVerificationSolver: VerificationSolver = localVerificationSolver({
+  ddddocr: appDdddocrRecognizer,
+});
 
 /** Reports "none" for a workflow that does not prove a CAPTCHA rejection itself. */
 export const noPostSubmitOutcome = async (): Promise<VerificationPostSubmitOutcome> => "none";
@@ -213,10 +216,7 @@ export async function routeVerificationActor(input: {
   confidenceThreshold: number | undefined;
   prompt?: string;
   charset?: ChallengeCharacterSet;
-  imagePreprocessing?: readonly CaptchaImagePreprocessingMode[];
-  ocrPageSegmentationMode?: CaptchaOcrPageSegmentationMode;
   ocrAttemptPlan?: readonly CaptchaOcrAttemptStrategy[];
-  solveAcceptancePolicy?: SolveAcceptancePolicy;
   expectedAnswerLength?: number;
   seams: VerificationRoutingSeams;
 }): Promise<VerificationRoutingOutcome> {
@@ -251,10 +251,7 @@ export async function routeVerificationActor(input: {
     const solverMetadata = resolveHumanAssistanceSolverMetadata(contract, {
       prompt: input.prompt,
       charset: input.charset,
-      imagePreprocessing: input.imagePreprocessing,
-      ocrPageSegmentationMode: input.ocrPageSegmentationMode,
       ocrAttemptPlan: input.ocrAttemptPlan,
-      solveAcceptancePolicy: input.solveAcceptancePolicy,
       expectedAnswerLength: input.expectedAnswerLength,
     });
     const solveDependencies: SolveDependencies = {

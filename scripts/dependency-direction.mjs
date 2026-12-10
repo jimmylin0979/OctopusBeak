@@ -12,10 +12,9 @@ export const SERVER_ONLY_PACKAGES = Object.freeze([
   "playwright",
   "playwright-core",
   "@electric-sql/pglite",
-  "onnxruntime-node",
-  "tesseract.js",
   "sherpa-onnx-node",
   "mpg123-decoder",
+  "onnxruntime-web",
 ]);
 
 const NODE_BUILTINS = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]));
