@@ -150,7 +150,7 @@ export class BinanceClient {
     }, this.#credentials.apiSecret), { "X-MBX-APIKEY": this.#credentials.apiKey });
   }
 
-  /** Binance Stocks' public market page data; it is not part of the documented API (ADR 0166). */
+  /** Binance Stocks' public market page data; it is not part of the documented API (ADR 0179). */
   equityPublicGet(path: string, params: Readonly<Record<string, string>>): Promise<BinanceResponse> {
     return this.#request("GET", EQUITY_API_BASE_URL, path, new URLSearchParams(params).toString(), {});
   }
@@ -321,7 +321,7 @@ function mergedBalances(rows: readonly BinanceBalance[]): BinanceBalance[] {
 
 /**
  * Simple Earn shows its positions in the spot account as `LD` plus the asset.
- * The Earn account reports those positions itself (ADR 0165), so spot does not
+ * The Earn account reports those positions itself (ADR 0178), so spot does not
  * report them twice. A listed asset that merely starts with LD, such as LDO, is kept.
  */
 export function withoutEarnBalances(rows: readonly BinanceBalance[], listedAssets: ReadonlySet<string>): BinanceBalance[] {
@@ -677,7 +677,7 @@ async function maxUsdtTwd(client: BinanceClient, signal?: AbortSignal): Promise<
   }
 }
 
-/** A held Binance stock's USD price; one that cannot be read is left out, not a failed run (ADR 0166). */
+/** A held Binance stock's USD price; one that cannot be read is left out, not a failed run (ADR 0179). */
 async function equityPrices(client: BinanceClient, assets: Iterable<string>, signal?: AbortSignal): Promise<Map<string, string>> {
   const prices = new Map<string, string>();
   for (const code of assets) {

@@ -2,7 +2,7 @@
 
 Status: accepted
 
-Builds on [ADR 0084](0084-binance-declares-bounded-trade-history.md) (*Valuation*) and [ADR 0165](0165-binance-earn-is-a-third-crypto-financial-account.md).
+Builds on [ADR 0084](0084-binance-declares-bounded-trade-history.md) (*Valuation*) and [ADR 0178](0178-binance-earn-is-a-third-crypto-financial-account.md).
 
 Binance Stocks assets such as `EQ_CRCL` sit in the funding wallet but have no spot pair, so none of the USDT routes of ADR 0084 reaches them and the holding stayed unvalued (issue #1). Binance documents no API for them.
 
