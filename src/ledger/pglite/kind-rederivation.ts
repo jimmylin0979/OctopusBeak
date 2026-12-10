@@ -29,6 +29,26 @@ const KIND_REDERIVATIONS = [
   // A card outflow whose issuer label names the card's interest or fee reads
   // interest.charged or fee.card, and so takes the interest-and-fees category.
   "kind-rederivation-credit-card-charge-kinds-v1",
+  // A deposit fee line whose label names a transfer, such as 跨行手續費, reads
+  // as a fee rather than transfer.external.
+  "kind-rederivation-bank-fee-labels-v1",
+  // A Cathay deposit that a card statement or loan repayment relation names
+  // reads that relation's Kind before its passbook label (ADR 0171).
+  "kind-rederivation-cathay-relations-v1",
+  // A deposit outflow equal to a card statement's minimum payment inside its
+  // issue-to-due window, and to no other statement figure, reads
+  // payment.credit_card (ADR 0171).
+  "kind-rederivation-statement-minimum-v1",
+  // A Fubon or SinoPac deposit whose note names another of the person's
+  // deposit accounts in full, and that account's one matching row, read
+  // transfer.internal (ADR 0171).
+  "kind-rederivation-own-account-number-v1",
+  // Fubon's and HNCB's transfer and bill labels, such as 行動跨轉 or 繳費,
+  // read transfer.external, transfer or payment.bill (ADR 0173).
+  "kind-rederivation-fubon-hncb-labels-v1",
+  // Bank v5 and Cathay v2 write every derived deposit Kind, so each one is
+  // written again once under its new route, with the same value (issue #601).
+  "kind-rederivation-match-evidence-producer-versions-v1",
 ] as const;
 
 const signature = (id: string) => createHash("sha256").update(id).digest("hex");

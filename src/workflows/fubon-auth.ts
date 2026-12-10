@@ -297,7 +297,7 @@ async function waitForLoginFrame(
  * has observed the authenticated state. In particular, do not activate a
  * deposit/card/loan menu or resolve a protected href while unauthenticated.
  */
-async function openFubonLoginForm(scope: FrameScope): Promise<void> {
+export async function openFubonLoginForm(scope: FrameScope): Promise<void> {
   const { page } = scope;
   await scope.withSignal((signal) => page.goto(FUBON_ENTRY_URL, { waitUntil: "domcontentloaded", signal }));
   if (hasFubonDuplicateLoginTerminal(page)) {
@@ -1202,22 +1202,8 @@ export function fubonCaptchaAssistanceStage(
     ],
     challengeKind: "text-captcha",
     charset: "digits",
-    ocrPageSegmentationMode: "single-word",
-    ocrAttemptPlan: [
-      {
-        imagePreprocessing: [],
-        ocrPageSegmentationMode: "single-word",
-      },
-      {
-        imagePreprocessing: ["fubon-luminance-foreground"],
-        ocrPageSegmentationMode: "single-word",
-      },
-      {
-        imagePreprocessing: ["fubon-min-channel-foreground"],
-        ocrPageSegmentationMode: "single-word",
-      },
-    ],
-    solveAcceptancePolicy: { mode: "agreement-only" },
+    ocrAttemptPlan: [{ recognizer: "ddddocr" }],
+    solverConfidenceThreshold: 0.9,
     expectedAnswerLength: 6,
     challengeImageRegion: {
       id: "captcha-image",

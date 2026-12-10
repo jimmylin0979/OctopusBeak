@@ -302,8 +302,9 @@ try {
   assert.equal(captchaContract.stageId, "hncb-login-captcha");
   assert.equal(captchaContract.challengeKind, "text-captcha");
   assert.equal(captchaContract.charset, "digits");
-  assert.equal(captchaContract.ocrPageSegmentationMode, "single-word");
-  assert.equal(captchaContract.solverConfidenceThreshold, 0.8);
+  assert.deepEqual(captchaContract.ocrAttemptPlan, [{ recognizer: "ddddocr" }]);
+  assert.equal(captchaContract.solverConfidenceThreshold, 0.5);
+  assert.equal(captchaContract.expectedAnswerLength, 4);
   assert.equal(
     captchaContract.targets[0]?.semanticId,
     "hncb.login.captcha-input",
@@ -313,11 +314,6 @@ try {
     "hncb.login.captcha-image",
   );
   assert.ok(captchaContract.challengeImageRegion?.rect);
-  assert.equal(
-    captchaContract.imagePreprocessing,
-    undefined,
-    "HNCB CAPTCHA must not request interference-line removal",
-  );
   await captchaPage.close();
 } finally {
   await browser.close();

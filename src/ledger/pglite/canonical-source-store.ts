@@ -573,7 +573,11 @@ function comparableOccurrencePayload(payloadJson: string, revisableFields: reado
   const canonical = canonicalOccurrencePayload(payloadJson);
   if (revisableFields.length === 0) return canonical;
   const parsed = JSON.parse(canonical) as Record<string, unknown>;
-  for (const field of revisableFields) delete parsed[field];
+  for (const field of revisableFields) {
+    const [list, member] = field.split("[].");
+    if (member === undefined) delete parsed[field];
+    else for (const element of Array.isArray(parsed[list!]) ? parsed[list!] as Record<string, unknown>[] : []) delete element[member];
+  }
   return canonicalJson(parsed);
 }
 
@@ -1522,11 +1526,16 @@ async function persistSourceCapture(
   };
 }
 
+/**
+ * The capture's Financial Account, created on first sight. `numberAssigned`
+ * is true when this capture gave an existing deposit account its first
+ * account number, which a note elsewhere may name (ADR 0171).
+ */
 async function ensureFinancialAccount(
   transaction: PGliteTransaction,
   request: PGliteCanonicalFinancialCommitRequest,
   capture: SourceCaptureWrite,
-): Promise<Uint8Array> {
+): Promise<Readonly<{ accountId: Uint8Array; numberAssigned: boolean }>> {
   const { account } = request;
   const institutionKey = resolvePGliteAccountInstitution(account, request.capture);
   const existing = await first<Row>(
@@ -1554,13 +1563,17 @@ async function ensureFinancialAccount(
         "invalid-financial-fact",
         "Financial account number changed without a versioned account revision.",
       );
-    if (account.accountNo != null && existing.account_no == null)
+    const numberAssigned = account.accountNo != null && existing.account_no == null;
+    if (numberAssigned)
       await txQuery(
         transaction,
         "UPDATE financial_accounts SET account_no = ? WHERE account_id = ? AND account_no IS NULL",
         [account.accountNo, existing.account_id],
       );
-    return bytesValue(existing.account_id, "Financial account identity");
+    return {
+      accountId: bytesValue(existing.account_id, "Financial account identity"),
+      numberAssigned: numberAssigned && account.accountType === "depository",
+    };
   }
   if (request.requireExistingAccount)
     throw new PGliteCanonicalSourceAdmissionError(
@@ -1597,7 +1610,7 @@ async function ensureFinancialAccount(
     "UPDATE source_record_scopes SET account_id = ? WHERE scope_id = ? AND capture_id = ?",
     [accountId, capture.scopeId, capture.captureId],
   );
-  return accountId;
+  return { accountId, numberAssigned: false };
 }
 
 async function persistAccountIdentifier(
@@ -2310,6 +2323,8 @@ export type PGliteAdmittedFinancialCapture = Readonly<{
   result: PGliteCanonicalFinancialCommitResult;
   capture: PGliteCanonicalSourceCaptureTransactionResult;
   accountId: Uint8Array;
+  /** The capture gave an existing deposit account its first account number. */
+  accountNumberAssigned: boolean;
 }>;
 
 /**
@@ -2345,6 +2360,8 @@ export async function refreshPGliteAdmittedFinancialProjection(
     transactionIds: admitted.flatMap((entry) => entry.result.transactions.map((row) =>
       Uint8Array.from(Buffer.from(row.transactionId.replaceAll("-", ""), "hex")))),
     ...refresh,
+    // A note of any date may name the newly numbered account, so every Kind is re-derived (ADR 0171).
+    ...(admitted.some((entry) => entry.accountNumberAssigned) ? { refreshEnrichmentAll: true } : {}),
   });
 }
 
@@ -2471,7 +2488,7 @@ async function admitFinancialRequestInTransaction(
     domainRows === "any" ? ANY_RECORD_CITED : withDomainCitations(await planFinancialCitations(transaction, request), domainRows),
     [...(request.occurrenceSupersessions ?? []), ...(request.occurrenceWithdrawals ?? [])],
   );
-  const accountId = await ensureFinancialAccount(transaction, request, capture);
+  const { accountId, numberAssigned } = await ensureFinancialAccount(transaction, request, capture);
   await attachFinancialAccountToScope(transaction, capture, accountId);
   await persistAccountIdentifier(transaction, request, capture, accountId);
   const transactions = await commitFinancialFacts(transaction, request, capture, accountId, transactionOptions);
@@ -2497,6 +2514,7 @@ async function admitFinancialRequestInTransaction(
     },
     capture,
     accountId,
+    accountNumberAssigned: numberAssigned,
   };
 }
 
