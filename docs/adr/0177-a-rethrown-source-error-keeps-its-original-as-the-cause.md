@@ -2,7 +2,7 @@
 
 Status: accepted
 
-Extends the sanitized failure record of [ADR 0081](0081-error-reports-sent-by-hand.md) and [ADR 0109](0109-a-failed-snapshot-check-names-itself-in-the-failure-diagnostic.md).
+Extends the sanitized failure record of [ADR 0081](0081-error-reports-sent-by-hand.md) and [ADR 0109](0109-a-failed-snapshot-check-names-itself-in-the-failure-diagnostic.md). The E.SUN canonical admission catch already keeps its cause under [ADR 0168](0168-e-sun-leaves-zero-value-card-rows-out-of-its-capture.md) (`WangWilly/OctopusBeak#594`).
 
 ## Context
 
@@ -20,4 +20,4 @@ Error messages, row indexes, card numbers, names and amounts. A new field needs 
 
 ## Scope
 
-E.SUN (four catches; upstream added the canonical admission one first), Cathay foreign, Post statements, Yuanta domestic and credit-card parser, and the CTBC and Post current-deposit request body parsers. Catches that map to a typed error on purpose are left as they are.
+E.SUN (three catches: timeline, bill summary parse and bill summary validation), Cathay foreign, Post statements, Yuanta domestic and credit-card parser, and the CTBC and Post current-deposit request body parsers. Catches that map to a typed error on purpose are left as they are.
