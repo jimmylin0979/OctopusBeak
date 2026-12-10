@@ -117,7 +117,9 @@ test("setup writes the env file only in a linked worktree and keeps an existing 
 });
 
 // A start far from 9223 keeps these real-socket checks clear of running apps.
-const REAL_START = 40_000 + Math.floor(Math.random() * 2_000) * 10;
+// The claim port (start + 10 000) must also be a valid port, and both stay below
+// Linux's ephemeral range (32768 up) so outgoing connections do not take them.
+const REAL_START = 20_000 + Math.floor(Math.random() * 270) * 10;
 
 test("launches that start at the same moment claim different CDP ports", async () => {
   const script = new URL("./worktree-dev-env.mjs", import.meta.url).href;
