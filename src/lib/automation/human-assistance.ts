@@ -1,14 +1,3 @@
-import {
-  assertSolveAcceptancePolicy,
-  type SolveAcceptancePolicy,
-} from "./solve-acceptance-policy.ts";
-
-export {
-  SOLVE_CONFLICT_RESOLUTIONS,
-  type SolveAcceptancePolicy,
-  type SolveConflictResolution,
-} from "./solve-acceptance-policy.ts";
-
 export const HUMAN_ASSISTANCE_SCHEMA_VERSION = 1 as const;
 
 // CAPTCHA answers are intentionally bounded to keep the workflow contract
@@ -44,40 +33,6 @@ export type VerificationChallengeKind = typeof VERIFICATION_CHALLENGE_KINDS[numb
 export const CHALLENGE_CHARACTER_SETS = ["digits", "alphanumeric"] as const;
 
 export type ChallengeCharacterSet = typeof CHALLENGE_CHARACTER_SETS[number];
-
-export const CAPTCHA_OCR_PAGE_SEGMENTATION_MODES = [
-  "single-line",
-  "single-word",
-  "raw-line",
-] as const;
-
-export type CaptchaOcrPageSegmentationMode =
-  typeof CAPTCHA_OCR_PAGE_SEGMENTATION_MODES[number];
-
-export const CAPTCHA_OCR_OUTPUT_STAGES = [
-  "grayscale",
-  "final",
-] as const;
-
-export type CaptchaOcrOutputStage = typeof CAPTCHA_OCR_OUTPUT_STAGES[number];
-
-export type CaptchaOcrCharacterSegmentation = "rakuten-four-slots";
-
-export const CAPTCHA_IMAGE_PREPROCESSING_MODES = [
-  "remove-interference-lines",
-  "mask-bottom-interference-band",
-  "suppress-horizontal-interference",
-  "fubon-luminance-foreground",
-  "fubon-min-channel-foreground",
-  "rakuten-teal-foreground",
-  "rakuten-teal-closed",
-  "firstbank-dark-foreground",
-  "kgibank-dark-foreground",
-  "kgibank-dark-padded",
-] as const;
-
-export type CaptchaImagePreprocessingMode =
-  typeof CAPTCHA_IMAGE_PREPROCESSING_MODES[number];
 
 export type HumanVerificationRect = {
   x: number;
@@ -141,23 +96,23 @@ export type HumanAssistanceContractInput = {
   challengeImageRegion?: VerificationChallengeImageRegion;
   challengeAudioSource?: VerificationChallengeAudioSource;
   charset?: ChallengeCharacterSet;
-  imagePreprocessing?: readonly CaptchaImagePreprocessingMode[];
-  ocrPageSegmentationMode?: CaptchaOcrPageSegmentationMode;
   ocrAttemptPlan?: readonly CaptchaOcrAttemptStrategy[];
-  solveAcceptancePolicy?: SolveAcceptancePolicy;
   solverConfidenceThreshold?: number;
   expectedAnswerLength?: number;
   prompt?: string;
 };
 
-export type CaptchaOcrAttemptStrategy = {
-  /** Provider-calibrated overrides for one OCR view of the same image. */
-  imagePreprocessing?: readonly CaptchaImagePreprocessingMode[];
-  ocrPageSegmentationMode?: CaptchaOcrPageSegmentationMode;
-  ocrOutputStage?: CaptchaOcrOutputStage;
-  /** Fixed per-character pipeline; owns its page segmentation and output stage. */
-  ocrCharacterSegmentation?: CaptchaOcrCharacterSegmentation;
-};
+/** The pretrained ddddocr model reads the raw image (ADR 0165). */
+export type CaptchaOcrAttemptStrategy = { recognizer: "ddddocr" };
+
+function copyOcrAttemptStrategy(strategy: CaptchaOcrAttemptStrategy): CaptchaOcrAttemptStrategy {
+  return { recognizer: strategy.recognizer };
+}
+
+/** Identifies the recognition a strategy runs. */
+function ocrAttemptFingerprint(strategy: CaptchaOcrAttemptStrategy): string {
+  return JSON.stringify({ recognizer: strategy.recognizer });
+}
 
 export type HumanAssistanceContract = HumanAssistanceContractInput & {
   schemaVersion: typeof HUMAN_ASSISTANCE_SCHEMA_VERSION;
@@ -215,30 +170,11 @@ export function projectHumanAssistanceContract(
           rect: { ...contract.challengeImageRegion.rect },
         },
       }),
-    ...(contract.imagePreprocessing === undefined
-      ? {}
-      : { imagePreprocessing: [...contract.imagePreprocessing] }),
     ...(contract.ocrAttemptPlan === undefined
       ? {}
       : {
-        ocrAttemptPlan: contract.ocrAttemptPlan.map((strategy) => ({
-          ...(strategy.imagePreprocessing === undefined
-            ? {}
-            : { imagePreprocessing: [...strategy.imagePreprocessing] }),
-          ...(strategy.ocrPageSegmentationMode === undefined
-            ? {}
-            : { ocrPageSegmentationMode: strategy.ocrPageSegmentationMode }),
-          ...(strategy.ocrOutputStage === undefined
-            ? {}
-            : { ocrOutputStage: strategy.ocrOutputStage }),
-          ...(strategy.ocrCharacterSegmentation === undefined
-            ? {}
-            : { ocrCharacterSegmentation: strategy.ocrCharacterSegmentation }),
-        })),
+        ocrAttemptPlan: contract.ocrAttemptPlan.map(copyOcrAttemptStrategy),
       }),
-    ...(contract.solveAcceptancePolicy === undefined
-      ? {}
-      : { solveAcceptancePolicy: { ...contract.solveAcceptancePolicy } }),
   };
 }
 
@@ -254,10 +190,7 @@ export type HumanAssistanceSolverMetadata = Pick<
   HumanAssistanceContractInput,
   | "prompt"
   | "charset"
-  | "imagePreprocessing"
-  | "ocrPageSegmentationMode"
   | "ocrAttemptPlan"
-  | "solveAcceptancePolicy"
   | "expectedAnswerLength"
 >;
 
@@ -268,33 +201,11 @@ export function projectHumanAssistanceSolverMetadata(
   return {
     ...(contract.prompt === undefined ? {} : { prompt: contract.prompt }),
     ...(contract.charset === undefined ? {} : { charset: contract.charset }),
-    ...(contract.imagePreprocessing === undefined
-      ? {}
-      : { imagePreprocessing: [...contract.imagePreprocessing] }),
-    ...(contract.ocrPageSegmentationMode === undefined
-      ? {}
-      : { ocrPageSegmentationMode: contract.ocrPageSegmentationMode }),
     ...(contract.ocrAttemptPlan === undefined
       ? {}
       : {
-        ocrAttemptPlan: contract.ocrAttemptPlan.map((strategy) => ({
-          ...(strategy.imagePreprocessing === undefined
-            ? {}
-            : { imagePreprocessing: [...strategy.imagePreprocessing] }),
-          ...(strategy.ocrPageSegmentationMode === undefined
-            ? {}
-            : { ocrPageSegmentationMode: strategy.ocrPageSegmentationMode }),
-          ...(strategy.ocrOutputStage === undefined
-            ? {}
-            : { ocrOutputStage: strategy.ocrOutputStage }),
-          ...(strategy.ocrCharacterSegmentation === undefined
-            ? {}
-            : { ocrCharacterSegmentation: strategy.ocrCharacterSegmentation }),
-        })),
+        ocrAttemptPlan: contract.ocrAttemptPlan.map(copyOcrAttemptStrategy),
       }),
-    ...(contract.solveAcceptancePolicy === undefined
-      ? {}
-      : { solveAcceptancePolicy: { ...contract.solveAcceptancePolicy } }),
     ...(contract.expectedAnswerLength === undefined
       ? {}
       : { expectedAnswerLength: contract.expectedAnswerLength }),
@@ -399,24 +310,6 @@ export function createHumanAssistanceContract(
   if (input.charset !== undefined && !CHALLENGE_CHARACTER_SETS.includes(input.charset)) {
     throw new Error(`Invalid human assistance contract: unknown challenge character set ${input.charset}.`);
   }
-  if (input.imagePreprocessing !== undefined) {
-    uniqueIds(input.imagePreprocessing, "image preprocessing modes");
-    for (const mode of input.imagePreprocessing) {
-      if (!CAPTCHA_IMAGE_PREPROCESSING_MODES.includes(mode)) {
-        throw new Error(
-          `Invalid human assistance contract: unknown image preprocessing mode ${mode}.`,
-        );
-      }
-    }
-  }
-  if (
-    input.ocrPageSegmentationMode !== undefined
-    && !CAPTCHA_OCR_PAGE_SEGMENTATION_MODES.includes(input.ocrPageSegmentationMode)
-  ) {
-    throw new Error(
-      `Invalid human assistance contract: unknown OCR page segmentation mode ${input.ocrPageSegmentationMode}.`,
-    );
-  }
   if (input.ocrAttemptPlan !== undefined) {
     if (input.challengeKind !== "text-captcha") {
       throw new Error(
@@ -440,60 +333,19 @@ export function createHumanAssistanceContract(
           `Invalid human assistance contract: OCR attempt strategy ${index + 1} must be an object.`,
         );
       }
-      if (
-        strategy.imagePreprocessing === undefined
-        && strategy.ocrPageSegmentationMode === undefined
-        && strategy.ocrOutputStage === undefined
-        && strategy.ocrCharacterSegmentation === undefined
-      ) {
+      const recognizer: unknown = strategy.recognizer;
+      if (recognizer !== "ddddocr") {
         throw new Error(
-          `Invalid human assistance contract: OCR attempt strategy ${index + 1} must override at least one OCR setting.`,
+          `Invalid human assistance contract: unknown OCR attempt recognizer ${String(recognizer)}.`,
         );
       }
-      if (strategy.imagePreprocessing !== undefined) {
-        uniqueIds(strategy.imagePreprocessing, `OCR attempt strategy ${index + 1} preprocessing modes`);
-        for (const mode of strategy.imagePreprocessing) {
-          if (!CAPTCHA_IMAGE_PREPROCESSING_MODES.includes(mode)) {
-            throw new Error(
-              `Invalid human assistance contract: unknown OCR attempt preprocessing mode ${mode}.`,
-            );
-          }
-        }
-      }
-      if (
-        strategy.ocrPageSegmentationMode !== undefined
-        && !CAPTCHA_OCR_PAGE_SEGMENTATION_MODES.includes(strategy.ocrPageSegmentationMode)
-      ) {
+      const settings = Object.keys(strategy).filter((key) => key !== "recognizer");
+      if (settings.length > 0) {
         throw new Error(
-          `Invalid human assistance contract: unknown OCR attempt page segmentation mode ${strategy.ocrPageSegmentationMode}.`,
+          `Invalid human assistance contract: OCR attempt strategy ${index + 1} has unknown setting ${settings.join(", ")}.`,
         );
       }
-      if (
-        strategy.ocrOutputStage !== undefined
-        && !CAPTCHA_OCR_OUTPUT_STAGES.includes(strategy.ocrOutputStage)
-      ) {
-        throw new Error(
-          `Invalid human assistance contract: unknown OCR attempt output stage ${strategy.ocrOutputStage}.`,
-        );
-      }
-      if (strategy.ocrCharacterSegmentation !== undefined) {
-        if (strategy.ocrCharacterSegmentation !== "rakuten-four-slots") {
-          throw new Error("Invalid human assistance contract: unknown OCR character segmentation.");
-        }
-        if (strategy.ocrPageSegmentationMode !== undefined || strategy.ocrOutputStage !== undefined) {
-          throw new Error("Invalid human assistance contract: character segmentation owns its page segmentation and output stage.");
-        }
-      }
-      const fingerprint = JSON.stringify({
-        imagePreprocessing: strategy.imagePreprocessing
-          ?? input.imagePreprocessing
-          ?? [],
-        ocrPageSegmentationMode: strategy.ocrCharacterSegmentation ? "single-character" : strategy.ocrPageSegmentationMode
-          ?? input.ocrPageSegmentationMode
-          ?? "single-line",
-        ocrOutputStage: strategy.ocrOutputStage ?? "final",
-        ocrCharacterSegmentation: strategy.ocrCharacterSegmentation,
-      });
+      const fingerprint = ocrAttemptFingerprint(strategy);
       if (fingerprints.has(fingerprint)) {
         throw new Error(
           "Invalid human assistance contract: OCR attempt plan strategies must be distinct.",
@@ -501,13 +353,6 @@ export function createHumanAssistanceContract(
       }
       fingerprints.add(fingerprint);
     }
-  }
-  if (input.solveAcceptancePolicy !== undefined) {
-    assertSolveAcceptancePolicy(input.solveAcceptancePolicy, {
-      challengeKind: input.challengeKind,
-      strategyCount: input.ocrAttemptPlan?.length ?? 0,
-      errorPrefix: "Invalid human assistance contract",
-    });
   }
   if (
     input.solverConfidenceThreshold !== undefined
@@ -576,33 +421,11 @@ export function createHumanAssistanceContract(
     ...(input.challengeImageRegion === undefined ? {} : { challengeImageRegion: { ...input.challengeImageRegion } }),
     ...(input.challengeAudioSource === undefined ? {} : { challengeAudioSource: { ...input.challengeAudioSource } }),
     ...(input.charset === undefined ? {} : { charset: input.charset }),
-    ...(input.imagePreprocessing === undefined
-      ? {}
-      : { imagePreprocessing: [...input.imagePreprocessing] }),
-    ...(input.ocrPageSegmentationMode === undefined
-      ? {}
-      : { ocrPageSegmentationMode: input.ocrPageSegmentationMode }),
     ...(input.ocrAttemptPlan === undefined
       ? {}
       : {
-        ocrAttemptPlan: input.ocrAttemptPlan.map((strategy) => ({
-          ...(strategy.imagePreprocessing === undefined
-            ? {}
-            : { imagePreprocessing: [...strategy.imagePreprocessing] }),
-          ...(strategy.ocrPageSegmentationMode === undefined
-            ? {}
-            : { ocrPageSegmentationMode: strategy.ocrPageSegmentationMode }),
-          ...(strategy.ocrOutputStage === undefined
-            ? {}
-            : { ocrOutputStage: strategy.ocrOutputStage }),
-          ...(strategy.ocrCharacterSegmentation === undefined
-            ? {}
-            : { ocrCharacterSegmentation: strategy.ocrCharacterSegmentation }),
-        })),
+        ocrAttemptPlan: input.ocrAttemptPlan.map(copyOcrAttemptStrategy),
       }),
-    ...(input.solveAcceptancePolicy === undefined
-      ? {}
-      : { solveAcceptancePolicy: { ...input.solveAcceptancePolicy } }),
     ...(input.solverConfidenceThreshold === undefined
       ? {}
       : { solverConfidenceThreshold: input.solverConfidenceThreshold }),
@@ -613,6 +436,20 @@ export function createHumanAssistanceContract(
   };
 }
 
+/**
+ * A run recorded before ADR 0166 may hold Tesseract strategies. Reading it
+ * back drops that plan. The contract-level Tesseract settings and a recorded
+ * solve acceptance policy (ADR 0167) are not copied.
+ */
+function withoutTesseractPlan(contract: HumanAssistanceContract): HumanAssistanceContract {
+  const plan: unknown = contract.ocrAttemptPlan;
+  if (!Array.isArray(plan) || plan.every((strategy) => (strategy as Partial<CaptchaOcrAttemptStrategy> | null)?.recognizer === "ddddocr")) {
+    return contract;
+  }
+  const { ocrAttemptPlan: _plan, ...rest } = contract;
+  return rest;
+}
+
 export function parseHumanAssistanceContract(recordJson: string): HumanAssistanceContract | null {
   try {
     const record = JSON.parse(recordJson) as { humanAssistanceContract?: unknown };
@@ -620,7 +457,7 @@ export function parseHumanAssistanceContract(recordJson: string): HumanAssistanc
     if (!value || typeof value !== "object") return null;
     const candidate = value as HumanAssistanceContract;
     if (candidate.schemaVersion !== HUMAN_ASSISTANCE_SCHEMA_VERSION) return null;
-    return createHumanAssistanceContract(candidate, candidate.version);
+    return createHumanAssistanceContract(withoutTesseractPlan(candidate), candidate.version);
   } catch {
     return null;
   }

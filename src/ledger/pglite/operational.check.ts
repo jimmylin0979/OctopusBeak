@@ -153,6 +153,62 @@ try {
     occurredAt: "2026-09-22T00:00:00.000Z",
   });
   assert.equal(await operational.pruneRunEvents("2026-09-23T00:00:00.000Z"), 1);
+  await assert.rejects(operational.appendRunEvent({
+    runId: created.taskRunId,
+    stage: "collection",
+    outcome: "advanced", code: "source-structure-recorded",
+    occurredAt: "2026-09-23T00:00:00.000Z",
+    sourceStructure: {
+      source: "yuanta-trade",
+      grids: [{
+        reportType: "Stock",
+        gridId: "gridStock",
+        columns: [{ field: "Account", title: "帳號 98765432" }],
+        declaredColumns: [],
+        fieldDeclarations: 1,
+        costRows: null,
+      }],
+    },
+  }), /Invalid automation run event/u);
+  await assert.rejects(operational.appendRunEvent({
+    runId: created.taskRunId,
+    stage: "collection",
+    outcome: "advanced", code: "source-structure-recorded",
+    occurredAt: "2026-09-23T00:00:00.000Z",
+    sourceStructure: {
+      source: "yuanta-trade",
+      grids: [{
+        reportType: "Oversea",
+        gridId: "gridStock",
+        columns: [],
+        declaredColumns: [],
+        fieldDeclarations: 0,
+        costRows: {
+          considered: 1,
+          carried: 0,
+          refused: { "no-currency": 0, "currency-mismatch": 0, "value-mismatch": 0, "not-decimal": 0, negative: 0, identity: 0 },
+        },
+      }],
+    },
+  }), /Invalid automation run event/u, "row counts that do not add up are refused");
+  const signCounts = { rows: 1, negativeQuantity: 1, negativeCash: 0 };
+  await assert.rejects(operational.appendRunEvent({
+    runId: created.taskRunId,
+    stage: "collection",
+    outcome: "advanced", code: "source-structure-recorded",
+    occurredAt: "2026-09-23T00:00:00.000Z",
+    sourceStructure: {
+      source: "yuanta-trade",
+      grids: [{
+        reportType: "StockTrade",
+        gridId: "gridStock",
+        columns: [],
+        declaredColumns: [],
+        fieldDeclarations: 0,
+        signRows: { considered: 1, byDirection: { outflow: signCounts, inflow: signCounts, unsupported: { ...signCounts, rows: 0, negativeQuantity: 0 } } },
+      }],
+    },
+  }), /Invalid automation run event/u, "sign counts that do not add up are refused");
   assert.deepEqual((await operational.taskRunById(created.taskRunId))?.appWorkflowOutcome, {
     errorCode: "source-validation-failed",
     summary: {

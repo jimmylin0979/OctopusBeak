@@ -5,6 +5,7 @@ import {
   type HumanAssistanceContractInput,
 } from "../human-assistance.ts";
 import { hasValidRunEventMeaning, type WorkflowRunEvent } from "../run-event.ts";
+import { isSourceStructure } from "../source-structure.ts";
 import { isCommitAttemptReport, type CommitAttemptReport } from "../commit-attempt.ts";
 import { WORKFLOW_STAGES } from "../task-row.ts";
 import { WORKFLOW_PROGRESS_STATEMENT_TYPE_IDS } from "../workflow-executor.ts";
@@ -90,8 +91,7 @@ function validTdccSignInLease(value: unknown): value is TdccSignInLease {
 
 const contractKeys = [
   "stageId", "title", "targets", "contextRegions", "completion", "focus", "challengeKind",
-  "challengeImageRegion", "challengeAudioSource", "charset", "imagePreprocessing",
-  "ocrPageSegmentationMode", "ocrAttemptPlan", "solveAcceptancePolicy",
+  "challengeImageRegion", "challengeAudioSource", "charset", "ocrAttemptPlan",
   "solverConfidenceThreshold", "expectedAnswerLength", "prompt",
 ] as const;
 
@@ -121,8 +121,7 @@ function validHumanContract(value: unknown): value is HumanAssistanceContractInp
     || !validRect(contract.challengeImageRegion.rect)
   )) return false;
   if (contract.challengeAudioSource !== undefined && !allowNestedKeys(contract.challengeAudioSource, ["id", "label", "semanticId"])) return false;
-  if (contract.solveAcceptancePolicy !== undefined && !allowNestedKeys(contract.solveAcceptancePolicy, ["mode", "conflictResolution"])) return false;
-  if (contract.ocrAttemptPlan !== undefined && !contract.ocrAttemptPlan.every((plan) => allowNestedKeys(plan, ["imagePreprocessing", "ocrPageSegmentationMode", "ocrOutputStage", "ocrCharacterSegmentation"]))) return false;
+  if (contract.ocrAttemptPlan !== undefined && !contract.ocrAttemptPlan.every((plan) => allowNestedKeys(plan, ["recognizer"]))) return false;
   try {
     createHumanAssistanceContract(contract, 1);
     return boundedJson(contract);
@@ -133,7 +132,7 @@ function validHumanContract(value: unknown): value is HumanAssistanceContractInp
 
 function validEvent(value: unknown): value is WorkflowRunEvent {
   if (!isRecord(value) || !exactKeys(value, ["runId", "stage", "outcome", "code", "occurredAt"], [
-    "signal", "completed", "total", "activity", "statementType", "retrying",
+    "signal", "completed", "total", "activity", "statementType", "retrying", "sourceStructure",
   ])) return false;
   if (
     typeof value.runId !== "string"
@@ -156,6 +155,7 @@ function validEvent(value: unknown): value is WorkflowRunEvent {
   if (value.statementType !== undefined
     && (typeof value.statementType !== "string" || !progressStatementTypes.has(value.statementType))) return false;
   if (value.retrying !== undefined && typeof value.retrying !== "boolean") return false;
+  if (value.sourceStructure !== undefined && !isSourceStructure(value.sourceStructure)) return false;
   return true;
 }
 

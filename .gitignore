@@ -27,9 +27,5 @@ design-qa.md
 # Codebase knowledge graph artifacts.
 /.codebase-memory/
 
-# Tesseract runtime language models; never commit downloaded OCR artifacts.
-*.traineddata
-*.traineddata.gz
-
 # Per-worktree desktop:dev settings written by scripts/worktree-dev-env.mjs
 .octopusbeak-dev.env
