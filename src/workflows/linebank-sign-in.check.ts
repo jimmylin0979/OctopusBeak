@@ -127,6 +127,8 @@ test("LINE Bank fails at once as unsupported verification when its human check r
     const startedAt = Date.now();
     const error = await failure(signInLineBank(run, page));
     assert.equal(run.classify(error), "verification-configuration-failed");
+    // The worker has no run events to read, so the error names its own Failure code (ADR 0068).
+    assert.equal((error as { errorCode?: string }).errorCode, "verification-configuration-failed");
     assert.deepEqual(run.codes, [STARTED, FAILED, "signal:solver-challenge-unsupported"]);
     assert.ok(Date.now() - startedAt < 10_000, "did not wait for the sign-in deadline");
     assert.equal(page.url(), LOGIN_URL);

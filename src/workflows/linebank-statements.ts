@@ -40,6 +40,7 @@ import { LINEBANK_CREDENTIAL_FIELDS, LINEBANK_PRODUCTS, LINEBANK_SOURCE } from "
 import type { VerifiedRunInput, VerifiedWorkflowEntry } from "../lib/automation/server/verified-entry.ts";
 import { frameScope, type FrameScope } from "./frame-scope.ts";
 import { signIn, type FormPlan, type SignedIn } from "./sign-in.ts";
+import { FailureCodeError } from "../lib/automation/workflow-failures.ts";
 import { collapseSourceWhitespace } from "../lib/automation/source-text.ts";
 
 const LINEBANK_HOST = "accessibility.linebank.com.tw";
@@ -52,9 +53,9 @@ const TRANSACTIONS_ENDPOINT = "/v1/account/history/transactions";
 /** What the login page says when its human check has not passed; it then sends nothing. */
 const HUMAN_CHECK_REFUSAL = "您尚未完成網站安全性驗證";
 
-class LineBankHumanCheckError extends Error {
+class LineBankHumanCheckError extends FailureCodeError {
   constructor() {
-    super("LINE Bank's login page asks for a human check that the App cannot complete.");
+    super("verification-configuration-failed", "LINE Bank's login page asks for a human check that the App cannot complete.");
     this.name = "LineBankHumanCheckError";
   }
 }

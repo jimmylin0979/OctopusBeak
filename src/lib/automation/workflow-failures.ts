@@ -99,7 +99,7 @@ export const WORKFLOW_FAILURE_ENDS_RUN = {
  * A task whose cause for a Failure code is known to be one thing, so the shared
  * words would mislead. Such a task also asks for no user action: none helps.
  */
-const taskExplanations: Readonly<Record<string, Partial<Record<TypedWorkflowErrorCode, Readonly<{ zh: string; en: string }>>>>> = {
+const taskFailureOverrides: Readonly<Record<string, Partial<Record<TypedWorkflowErrorCode, Readonly<{ zh: string; en: string }>>>>> = {
   "linebank-statements": {
     // LINE Bank declares no Verification stage; only its login page's human check reaches this code.
     "verification-configuration-failed": {
@@ -110,8 +110,8 @@ const taskExplanations: Readonly<Record<string, Partial<Record<TypedWorkflowErro
 };
 
 function taskExplanation(code: string, taskId: string | undefined) {
-  if (taskId === undefined || !Object.hasOwn(taskExplanations, taskId)) return undefined;
-  const explanations = taskExplanations[taskId]!;
+  if (taskId === undefined || !Object.hasOwn(taskFailureOverrides, taskId)) return undefined;
+  const explanations = taskFailureOverrides[taskId]!;
   return Object.hasOwn(explanations, code) ? explanations[code as TypedWorkflowErrorCode] : undefined;
 }
 
