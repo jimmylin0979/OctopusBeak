@@ -26,3 +26,6 @@ design-qa.md
 
 # Codebase knowledge graph artifacts.
 /.codebase-memory/
+
+# Per-worktree desktop:dev settings written by scripts/worktree-dev-env.mjs
+.octopusbeak-dev.env
