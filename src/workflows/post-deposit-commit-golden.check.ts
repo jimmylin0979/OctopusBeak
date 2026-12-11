@@ -13,6 +13,10 @@ import {
   PGLITE_CANONICAL_BALANCE_CAPTURE_COMMAND,
   PGLITE_CANONICAL_DEPOSIT_COMMIT_COMMAND,
 } from "../ledger/pglite/workflow-commands.ts";
+import { createTestPGlite } from "../ledger/pglite/baseline-test-template.ts";
+import { commitPGliteCanonicalBalanceCapture, type PGliteCanonicalBalanceCaptureRequest } from "../ledger/pglite/balance.ts";
+import { commitPGliteCanonicalDepositCapture, type PGliteCanonicalDepositCommitRequest } from "../ledger/pglite/deposit.ts";
+import { PGliteStore } from "../ledger/pglite/transaction.ts";
 import { postCurrentDepositResponse } from "./post-current-deposit-balances.fixtures.ts";
 import {
   parsePostStatementResponse,
@@ -181,6 +185,24 @@ test("Post single zero-amount line object also commits no transaction", async (t
   assert.equal(result.output?.status, "financial-admitted");
 });
 
+test("Post zero-amount line is validated before it is skipped", () => {
+  const valid = raw("20260720", "080000", "Synthetic interest", "+", "0.00", "1,700");
+  assert.equal(statement(accountA, [valid]).zeroAmountLinesOnly, true);
+  const invalid: Partial<PostRawStatementRow>[] = [
+    { PRS_DATE: "20260231" },
+    { TX_TIME: "256000" },
+    { TX_AMT: "0.0.0" },
+    { BAL_AMT: "synthetic" },
+  ];
+  for (const fields of invalid) {
+    assert.throws(
+      () => statement(accountA, [{ ...valid, ...fields }]),
+      /invalid zero-amount transaction row/u,
+      JSON.stringify(fields),
+    );
+  }
+});
+
 type StagedItem = { command: { kind: string; request: { capture: { records?: unknown[] } } } };
 
 function stagedItems(recorded: Record<string, unknown>): StagedItem[] {
@@ -203,6 +225,33 @@ test("Post run where every account has only zero-amount lines succeeds with no t
     PGLITE_CANONICAL_BALANCE_CAPTURE_COMMAND,
   ]);
   assert.deepEqual(items.slice(0, 2).map((item) => item.command.request.capture.records?.length), [0, 0]);
+});
+
+test("Post staged zero-transaction captures and their balances commit to the ledger", async (t) => {
+  const result = await run(t, [
+    statement(accountA, [raw("20260720", "080000", "Synthetic interest", "+", "0.00", "700")]),
+    statement(accountB, [raw("20260721", "080000", "Synthetic fee", "-", "0", "300")]),
+  ], [currentBalance(accountA, "700"), currentBalance(accountB, "300")]);
+  assert.equal(result.error, null);
+  const database = await createTestPGlite("ledger");
+  t.after(() => database.close());
+  const store = new PGliteStore(database);
+  const committed: { accountId: string; kind: string; count: number }[] = [];
+  for (const { command } of stagedItems(result.recorded)) {
+    if (command.kind === PGLITE_CANONICAL_DEPOSIT_COMMIT_COMMAND) {
+      const receipt = await commitPGliteCanonicalDepositCapture(store, command.request as unknown as PGliteCanonicalDepositCommitRequest);
+      committed.push({ accountId: receipt.accountId, kind: "deposit", count: receipt.transactions.length });
+    } else {
+      const receipt = await commitPGliteCanonicalBalanceCapture(store, command.request as unknown as PGliteCanonicalBalanceCaptureRequest);
+      committed.push({ accountId: receipt.accountId, kind: "balance", count: receipt.revisionCount });
+    }
+  }
+  const [depositA, depositB, balanceA, balanceB] = committed;
+  assert.deepEqual(committed.map(({ kind, count }) => [kind, count]), [
+    ["deposit", 0], ["deposit", 0], ["balance", 1], ["balance", 1],
+  ]);
+  assert.notEqual(depositA!.accountId, depositB!.accountId);
+  assert.deepEqual([balanceA!.accountId, balanceB!.accountId], [depositA!.accountId, depositB!.accountId]);
 });
 
 test("Post account with no statement lines is left out and the other account still commits", async (t) => {

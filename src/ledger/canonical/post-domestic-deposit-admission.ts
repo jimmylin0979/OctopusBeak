@@ -137,6 +137,23 @@ function isNonZeroAmount(value: string): boolean {
   return clean !== "" && Number(clean) !== 0;
 }
 
+/**
+ * A zero-amount line never becomes a capture row, so the checks a row gets at admission run here, before
+ * the line is left out: its date, time, amount and balance.
+ */
+export function isValidPostZeroAmountLine(values: readonly string[]): boolean {
+  const cells = values.map(normalizedCell);
+  const [date = "", , time = "", , outflow = "", inflow = "", balance = ""] = cells;
+  return (
+    validCalendarDate(date) &&
+    validLocalSecond(time) &&
+    validAmount(outflow) &&
+    validAmount(inflow) &&
+    balance !== "" &&
+    validAmount(balance)
+  );
+}
+
 export function admitPostDomesticDepositCaptureEvidence(
   capture: unknown,
 ): PostDomesticDepositAdmission {

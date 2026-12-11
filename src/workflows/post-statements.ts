@@ -18,6 +18,7 @@ import {
   admitPostDomesticDepositFinancialCapture,
   POST_DOMESTIC_DEPOSIT_EVIDENCE_VERSION,
   derivePostDomesticDepositAccountNumberEvidence,
+  isValidPostZeroAmountLine,
   type PostDomesticDepositCaptureEvidence,
   type PostDomesticDepositValidatedEvidence,
 } from "../ledger/canonical/post-domestic-deposit-admission.ts";
@@ -169,10 +170,10 @@ export function postRowsToStatementRows(
   accountId: string,
   rows: PostRawStatementRow[],
 ): PostStatementRow[] {
-  return rows.filter((row) => !/^[0,.\s]*$/u.test(collapseSourceWhitespace(row.TX_AMT))).map((row) => {
+  return rows.flatMap((row): PostStatementRow[] => {
     const date = postProviderDate(row.PRS_DATE);
     const time = postTime(row.TX_TIME);
-    return {
+    const statementRow: PostStatementRow = {
       accountId,
       sortKey: `${date} ${time}`,
       directionFlag:
@@ -192,6 +193,10 @@ export function postRowsToStatementRows(
         noteFor(row),
       ],
     };
+    if (!/^[0,.\s]*$/u.test(collapseSourceWhitespace(row.TX_AMT))) return [statementRow];
+    if (!isValidPostZeroAmountLine(statementRow.values))
+      throw new Error("Post statement response contains an invalid zero-amount transaction row.");
+    return [];
   });
 }
 
