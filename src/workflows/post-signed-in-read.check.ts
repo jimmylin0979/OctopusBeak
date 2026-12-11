@@ -26,7 +26,7 @@ async function withSilentIpost(body: (page: Page) => Promise<void>): Promise<voi
       route.fulfill({
         contentType: "text/html; charset=utf-8",
         body: `
-          <a class="btn_td_orange_dtl" href="#">明細</a>
+          <div class="css_tr"><span>000000-0 000000-0</span> <a class="btn_td_orange_dtl" href="#">明細</a></div>
           <input id="dateType_5" type="radio">
           <label for="dateType_5" onclick="document.body.dataset.ranged = 'yes'; setTimeout(showQuery, 400)">近六個月</label>
           <span>資產總覽</span>

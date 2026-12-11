@@ -28,7 +28,7 @@ import { frameScope, type FrameScope } from "./frame-scope.ts";
 import { signIn, type FormPlan } from "./sign-in.ts";
 import { admitDeposit, stageCanonicalDeposits, type DepositAdmission } from "./canonical-deposit-staging.ts";
 import {
-  postCurrentBalanceSnapshot,
+  postCurrentBalanceSnapshotWithout,
   readPostCurrentDepositBalanceResponse,
   type ExistingPostCurrentDepositFinancialCapture,
   type PostCurrentDepositResponse,
@@ -72,6 +72,8 @@ export type PostQueriedStatement = {
   httpStatus: number;
   itemShape: "array" | "single" | "absent";
   rows: PostStatementRow[];
+  /** The provider returned lines, but every one had a zero amount, so there is nothing to record. */
+  zeroAmountLinesOnly?: true;
 };
 
 /** The EsoafDispatcher POST that answers one account's statement inquiry. */
@@ -167,7 +169,7 @@ export function postRowsToStatementRows(
   accountId: string,
   rows: PostRawStatementRow[],
 ): PostStatementRow[] {
-  return rows.map((row) => {
+  return rows.filter((row) => !/^[0,.\s]*$/u.test(collapseSourceWhitespace(row.TX_AMT))).map((row) => {
     const date = postProviderDate(row.PRS_DATE);
     const time = postTime(row.TX_TIME);
     return {
@@ -201,8 +203,13 @@ function isEsoafRequest(txnCode: string, bizCode: string) {
   };
 }
 
+/**
+ * The 查詢 buttons of the passbook accounts on iPost's home: rows that carry an account number (戶數 / 帳號).
+ * The 我的定存 summary row uses the same button class but opens a time-deposit page with no statement range.
+ */
 export function postDetailLinkSelector(visibleOnly = false): string {
-  return visibleOnly ? "a.btn_td_orange_dtl:visible" : "a.btn_td_orange_dtl";
+  const link = `.css_tr:has(:text-matches("[0-9]+-[0-9]")) a.btn_td_orange_dtl`;
+  return visibleOnly ? `${link}:visible` : link;
 }
 
 function visibleDetailLinks(page: Page): Locator {
@@ -450,9 +457,11 @@ export function parsePostStatementResponse(acquired: PostStatementReply): PostQu
   const items = isRecord(hostRows)
     ? hostRows.ITEM
     : undefined;
+  const rawRows = requireCompletePostStatementRows(items);
+  const accountId = collapseSourceWhitespace(request.body._USER_ID);
+  const rows = postRowsToStatementRows(accountId, rawRows);
   const startDate = postProviderDate(request.body.DATE);
   const endDate = postProviderDate(request.body.END_DATE);
-  const accountId = collapseSourceWhitespace(request.body._USER_ID);
   return {
     accountId,
     queryPeriods: [`${startDate}~${endDate}`],
@@ -465,10 +474,8 @@ export function parsePostStatementResponse(acquired: PostStatementReply): PostQu
         : Array.isArray(items)
           ? "array"
           : "single",
-    rows: postRowsToStatementRows(
-      accountId,
-      requireCompletePostStatementRows(items),
-    ),
+    rows,
+    ...(rows.length === 0 && rawRows.length > 0 ? { zeroAmountLinesOnly: true as const } : {}),
   };
 }
 
@@ -598,9 +605,31 @@ export async function stagePostDeposit(
   product: ProductCollectionHandle,
   readCurrentBalanceResponse: PostReadCurrentDepositBalanceResponse,
 ): Promise<ProductCollectionSummary> {
-  const { observedAt, statements } = snapshot;
-  if (statements.length === 0)
+  const { observedAt } = snapshot;
+  if (snapshot.statements.length === 0)
     throw new Error("No Post accounts reached a terminal source result.");
+  // A reply without any ITEM carries no proof that the account is empty, and admission refuses it as an
+  // unproven empty scope. Refusing the whole run for it would also lose every account that did return lines,
+  // so such an account is left out on its own and named in the event, never committed as empty.
+  // An account whose lines were all zero-amount has nothing to record either. Its lines were present, so it
+  // is not an unproven empty scope, but admission would still refuse it as a row conflict, so it is left out
+  // the same way. Both kinds must also drop their overview balance row, or that row fails the sync.
+  const isLeftOut = (statement: PostQueriedStatement) =>
+    statement.itemShape === "absent" || statement.zeroAmountLinesOnly === true;
+  const statements = snapshot.statements.filter((statement) => !isLeftOut(statement));
+  const leftOut = snapshot.statements.filter(isLeftOut);
+  for (const index of leftOut.keys()) {
+    await product.event("collection", "advanced", "account-no-data", {
+      completed: index + 1,
+      total: leftOut.length,
+    });
+  }
+  if (statements.length === 0)
+    throw new Error(
+      `Post returned no statement lines for any account, so nothing was imported (accounts ending ${leftOut
+        .map((statement) => statement.accountId.slice(-4))
+        .join(", ")}).`,
+    );
   const captures: PostDomesticDepositValidatedEvidence[] = [];
   for (const [index, statement] of statements.entries()) {
     context.signal.throwIfAborted();
@@ -633,12 +662,13 @@ export async function stagePostDeposit(
   // The overview response is staged before opening the execution run. Each
   // row still commits only after its statement identity item has committed.
   await stageCanonicalDeposits(product, admissions, {
-    snapshot: postCurrentBalanceSnapshot,
+    snapshot: postCurrentBalanceSnapshotWithout(leftOut.map((statement) => statement.accountId)),
     acquire: readCurrentBalanceResponse,
   });
   return {
     sourceCaptureCount: statements.length,
     rowCount: statements.reduce((sum, statement) => sum + statement.rows.length, 0),
+    ...(leftOut.length > 0 ? { counts: { skippedAccountCount: leftOut.length } } : {}),
   };
 }
 
@@ -693,7 +723,7 @@ async function runPostWorkflow(
       deposit: async (product): Promise<ProductCollectionSummary> => {
         const collected = await collectDeposit(page, input, context, product);
         // Every admitted account is one source capture.
-        return { ...collected, counts: { accountCount: collected.sourceCaptureCount } };
+        return { ...collected, counts: { ...collected.counts, accountCount: collected.sourceCaptureCount } };
       },
     });
     return productRunResult(summary);

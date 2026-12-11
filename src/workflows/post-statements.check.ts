@@ -125,7 +125,7 @@ assert.deepEqual(
   { cifId: "post-user-id", userCode: "user-code", password: "pw" },
 );
 
-assert.equal(postDetailLinkSelector(true), "a.btn_td_orange_dtl:visible");
+assert.match(postDetailLinkSelector(true), /^[^]*a\.btn_td_orange_dtl:visible$/u);
 assert.equal(postProviderDate("1150704"), "2026/07/04");
 assert.equal(postProviderDate("20260704"), "2026/07/04");
 assert.equal(postProviderDate("115/07/04"), "2026/07/04");
@@ -159,6 +159,31 @@ assert.equal(
 
 const browser = await launchCheckBrowser();
 try {
+  // iPost's home lists the passbook accounts under 我的帳戶 and a time-deposit summary under 我的定存. Both carry a
+  // 查詢 button of the same class, but only a passbook account opens the statement page the collector reads.
+  const homePage = await browser.newPage();
+  await homePage.setContent(`
+    <div>
+      <div class="css_tr"><div>我的帳戶</div><div>戶數 / 帳號</div><div>餘　　　額</div><div>交易明細</div></div>
+      <div class="css_tr ng-scope"><div>存　　簿</div><div>000000-0 000000-0</div><div>1</div>
+        <div class="css_td"><a class="btn_td_orange_dtl">查詢</a></div></div>
+    </div>
+    <div>
+      <div class="css_tr"><div>我的定存</div><div>筆　　　數</div><div>金　　　額</div><div>明細資料</div></div>
+      <div class="css_tr"><div>綜合存款</div><div>1</div><div>1</div>
+        <div class="css_td"><a class="btn_td_orange_dtl">查詢</a></div></div>
+    </div>`);
+  assert.equal(
+    await homePage.locator(postDetailLinkSelector(true)).count(),
+    1,
+    "only the passbook account's 查詢 is a statement link; the time-deposit summary's opens a page with no 近六個月 range",
+  );
+  assert.equal(
+    await homePage.locator(postDetailLinkSelector(true)).first().evaluate((link) => link.closest(".css_tr")?.textContent?.includes("存　　簿")),
+    true,
+  );
+  await homePage.close();
+
   const racingNoticePage = await browser.newPage();
   await racingNoticePage.setContent(`
     <button
@@ -298,6 +323,17 @@ try {
 } finally {
   await browser.close();
 }
+
+// iPost lists zero-amount lines (e.g. a 0.00 interest entry). They move no money, so no ledger record can
+// carry them, and they must not make the whole account's admission fail with row-direction-conflict.
+assert.deepEqual(
+  postRowsToStatementRows("123456", [
+    { PRS_DATE: "1150704", TX_TIME: "091502", MEM: "利息", TX_AMT: "0.00", BAL_AMT: "1000.00", DR_FLG: "+" },
+    { PRS_DATE: "1150704", TX_TIME: "091503", MEM: "轉帳", TX_AMT: "5.00", BAL_AMT: "995.00", DR_FLG: "-" },
+    { PRS_DATE: "1150704", TX_TIME: "091504", MEM: "手續費", TX_AMT: "0.00", BAL_AMT: "995.00", DR_FLG: "-" },
+  ]).map((row) => row.values[3]),
+  ["轉帳"],
+);
 
 const rows = postRowsToStatementRows("123456", [
   {

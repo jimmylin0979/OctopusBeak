@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Page } from "playwright";
+import { postDetailLinkSelector } from "./post-statements.ts";
 import { strictSourceText } from "../lib/automation/source-text.ts";
 import { ProductCollectionInterruptedError } from "../lib/automation/product-collection.ts";
 import type { WorkflowContext, WorkflowContextWith } from "../lib/automation/workflow-executor.ts";
@@ -19,6 +20,7 @@ import {
 
 const accountA = "99990000000001";
 const accountB = "99990000000002";
+const accountC = "99990000000003";
 const fixedNow = "2026-09-25T12:00:00.000Z";
 
 const input = {
@@ -37,7 +39,7 @@ function signedInPage(): Page {
     goto: async () => undefined,
     locator: (selector: string) => ({
       first() { return this; },
-      isVisible: async () => selector === "a.btn_td_orange_dtl:visible",
+      isVisible: async () => selector === postDetailLinkSelector(true),
     }),
     url: () => "https://ipost.post.gov.tw/pst/home.html",
   } as unknown as Page;
@@ -140,14 +142,104 @@ test("Post current balance rows cover only some admitted accounts", async (t) =>
   await assertDepositCommitGolden("post-partial-current-balances", result.recorded);
 });
 
-test("Post empty capture is rejected at source admission, not committed source-only", async (t) => {
+test("Post account whose only lines are zero-amount is left out and the other account still commits", async (t) => {
+  const result = await run(t, [
+    statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+    statement(accountB, [
+      raw("20260720", "080000", "Synthetic interest", "+", "0.00", "700"),
+      raw("20260721", "080000", "Synthetic fee", "-", "0.00", "700"),
+    ]),
+  ], [currentBalance(accountA, "5678")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+  await assertDepositCommitGolden("post-zero-amount-only-account-left-out", result.recorded);
+});
+
+test("Post single zero-amount line object is also left out", async (t) => {
+  const single = statement(accountB, undefined);
+  const zero = parsePostStatementResponse({
+    payload: [
+      { header: { EndBracket: false, OutputType: "Screen" }, body: { host_rs_1: { ITEM: raw("20260720", "080000", "Synthetic interest", "+", "0.00", "700") } } },
+      { header: { EndBracket: false, OutputType: "EndBracket" }, body: { result: "success" } },
+    ],
+    requestPostData: JSON.stringify({
+      header: { TxnCode: "EB100200", BizCode: "inquire" },
+      body: { _USER_ID: accountB, DATE: "20260301", END_DATE: "20260924" },
+    }),
+  });
+  assert.equal(single.itemShape, "absent");
+  assert.equal(zero.itemShape, "single");
+  const result = await run(t, [
+    statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+    zero,
+  ], [currentBalance(accountA, "5678")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+});
+
+test("Post account with no statement lines is left out and the other account still commits", async (t) => {
   const result = await run(t, [
     statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
     statement(accountB, undefined),
   ], [currentBalance(accountA, "5678")]);
-  assert.match(result.error ?? "", /source admission blocked/u);
-  assert.equal(result.errorCode, "source-validation-failed");
-  await assertDepositCommitGolden("post-empty-capture-rejected", { error: result.error, ...result.recorded });
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+  assert.equal(result.output?.counts?.skippedAccountCount, 1, "the run result reports the account it left out");
+  await assertDepositCommitGolden("post-empty-account-left-out", result.recorded);
+});
+
+test("Post empty account that the overview also lists is left out and the other account commits", async (t) => {
+  const result = await run(t, [
+    statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+    statement(accountB, undefined),
+  ], [currentBalance(accountA, "5678"), currentBalance(accountB, "0")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+  await assertDepositCommitGolden("post-empty-account-with-overview-balance-left-out", result.recorded);
+});
+
+test("Post unmatched overview balance of an account that was not left out still fails", async (t) => {
+  const result = await run(t, [
+    statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+  ], [currentBalance(accountA, "5678"), currentBalance(accountB, "0")]);
+  assert.match(result.error ?? "", /without an existing admitted identity/u);
+});
+
+test("Post run where only the empty account has an overview balance row still completes", async (t) => {
+  const result = await run(t, [
+    statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+    statement(accountB, undefined),
+  ], [currentBalance(accountB, "0")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+});
+
+test("Post mixed run: no-lines account and zero-amount-only account are left out, the normal account commits", async (t) => {
+  const result = await run(t, [
+    statement(accountA, undefined),
+    statement(accountB, [
+      raw("20260720", "080000", "Synthetic interest", "+", "0.00", "700"),
+      raw("20260721", "080000", "Synthetic fee", "-", "0.00", "700"),
+    ]),
+    statement(accountC, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+  ], [currentBalance(accountA, "0"), currentBalance(accountB, "700"), currentBalance(accountC, "5678")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+  assert.equal(result.output?.counts?.skippedAccountCount, 2);
+  await assertDepositCommitGolden("post-mixed-no-lines-and-zero-amount-left-out", result.recorded);
+});
+
+test("Post run where every account is left out, mixed kinds, fails and names them", async (t) => {
+  const result = await run(t, [
+    statement(accountA, undefined),
+    statement(accountB, [raw("20260720", "080000", "Synthetic interest", "+", "0.00", "700")]),
+  ], []);
+  assert.match(result.error ?? "", /no statement lines.*0001, 0002/su);
+});
+
+test("Post run where every account has no statement lines fails and names them", async (t) => {
+  const result = await run(t, [statement(accountA, undefined), statement(accountB, undefined)], []);
+  assert.match(result.error ?? "", /no statement lines.*0001, 0002/su);
 });
 
 test("Post unknown-direction row is rejected because row-direction-unknown never arrives alone", async (t) => {

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Page } from "playwright";
+import { postDetailLinkSelector } from "../../workflows/post-statements.ts";
 import {
   parsePostStatementResponse,
   POST_STATEMENT_RESPONSE,
@@ -189,9 +190,9 @@ function createPage(signedInInitially: boolean): Page & { setSignedIn(value: boo
       first() { return this; },
       filter() { return this; },
       nth() { return this; },
-      isVisible: async () => selector === "a.btn_td_orange_dtl:visible" && signedIn,
+      isVisible: async () => selector === postDetailLinkSelector(true) && signedIn,
       waitFor: async () => {
-        if (selector === "a.btn_td_orange_dtl:visible") signedIn = true;
+        if (selector === postDetailLinkSelector(true)) signedIn = true;
       },
       fill: async () => undefined,
       focus: async () => undefined,
