@@ -175,6 +175,7 @@ function createPage(options: {
   const page = {
     url: () => currentUrl,
     locator: fakeLocator,
+    getByText: (text: string) => fakeLocator(`text:${text}`),
     getByRole: (role: string, options?: { name?: string }) => {
       if (role !== "alertdialog") return fakeLocator(`role:${options?.name ?? ""}`);
       poll();
