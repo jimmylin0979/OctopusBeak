@@ -74,7 +74,9 @@ async function portal(
 
 /** `null` when E.SUN states the person holds no account of this kind. */
 async function prequery(transport: EsunPortalTransport, kind: EsunDepositKind, account: string | null): Promise<Portal | null> {
-  await portal(transport, ESUN_DEPOSIT_INIT_PATH, {}, true);
+  // `home/init` only opens the task flow: the portal sends no result body with it, so only its result code is read.
+  const init = await call(transport, ESUN_DEPOSIT_INIT_PATH, {}, true);
+  if (init.envelope.resultCode !== SUCCESS) return fail("unexpected-response", `${ESUN_DEPOSIT_INIT_PATH} answered a result code other than ${SUCCESS}`);
   const path = ESUN_DEPOSIT_PREQUERY_PATHS[kind];
   const { envelope, date } = await call(transport, path, { account }, false);
   if (account === null && envelope.resultCode === NOT_HELD && typeof envelope.resultDescription === "string"
@@ -120,8 +122,6 @@ function detailRows(body: SourceRecord, field: string): readonly SourceRecord[] 
     .flatMap((group, index) => records(group.detailInfo, `${field}.queryDeptTxDtlResult.detailListData[${index}].detailInfo`));
 }
 
-const slashDate = (date: string) => date.replaceAll("-", "/");
-
 async function searchRows(
   transport: EsunPortalTransport,
   kind: EsunDepositKind,
@@ -134,8 +134,8 @@ async function searchRows(
   for (let page = 0; page < ESUN_DEPOSIT_MAX_PAGES; page += 1) {
     const { body } = await portal(transport, path, {
       account,
-      startDate: slashDate(window.start),
-      endDate: slashDate(window.end),
+      startDate: window.start, // the portal answers `0999` to any other date form than YYYY-MM-DD
+      endDate: window.end,
       startIndex: page * ESUN_DEPOSIT_PAGE_SIZE + 1,
       count: ESUN_DEPOSIT_PAGE_SIZE,
       customerInputHashtag: [],
@@ -152,7 +152,7 @@ async function searchRows(
   return fail("incomplete-data", `${path} has more than ${ESUN_DEPOSIT_MAX_PAGES} pages`);
 }
 
-const DIRECTIONS: Readonly<Record<string, PreviewDirection>> = { CR: "inflow", DR: "outflow" };
+const DIRECTIONS: Readonly<Record<string, PreviewDirection>> = { CR: "inflow", DR: "outflow", DB: "outflow" };
 
 function direction(value: unknown, field: string): PreviewDirection {
   if (value === undefined || value === null || value === "") return "unknown";
@@ -178,7 +178,10 @@ function transactionsFrom(
     if (rowDirection !== "unknown" && amount.startsWith("-"))
       return fail("malformed-amount", `${rowField}.amount is signed beside a debit or credit code`);
     const time = optionalText(row.txTime);
-    const postedAt = localDate(time ? `${text(row.txDate, `${rowField}.txDate`)} ${time}` : row.txDate, `${rowField}.txDate`);
+    // NT-dollar rows carry `txDate` and `txTime`; foreign-currency rows carry one `date` date-time instead.
+    const postedAt = row.txDate === undefined && row.date !== undefined
+      ? localDate(row.date, `${rowField}.date`)
+      : localDate(time ? `${text(row.txDate, `${rowField}.txDate`)} ${time}` : row.txDate, `${rowField}.txDate`);
     const balance = row.balance === undefined || row.balance === null || row.balance === "" ? "" : exactDecimal(row.balance, `${rowField}.balance`);
     const descriptions = [optionalText(row.detailTitle), optionalText(row.passbookRemark)].filter((entry) => entry !== null);
     // E.SUN rows carry no transaction id, so the key is the row's content plus its occurrence order.

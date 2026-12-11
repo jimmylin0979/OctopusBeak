@@ -17,6 +17,7 @@ const TW_ACCOUNT = "SYN-TW-0001";
 const TW_SECOND = "SYN-TW-0002";
 const FR_ACCOUNT = "SYN-FR-0003";
 
+const DASH_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 type Body = Record<string, unknown>;
 type Call = Readonly<{ path: string; requestBody: Body; resetFlow: boolean }>;
 
@@ -56,6 +57,7 @@ const frPrequery = (overrides: Body = {}): Body => ({
 });
 
 type Routes = Readonly<{
+  init?: () => EsunPortalReply;
   twPrequery?: (account: string | null) => EsunPortalReply;
   frPrequery?: (account: string | null) => EsunPortalReply;
   twSearch?: (account: string, startIndex: number) => EsunPortalReply;
@@ -63,6 +65,7 @@ type Routes = Readonly<{
 }>;
 
 const defaults: Required<Routes> = {
+  init: () => ok({}),
   twPrequery: (account) => ok(twPrequery(account ?? TW_ACCOUNT)),
   frPrequery: () => ok(frPrequery()),
   twSearch: (account) => ok(group(account === TW_ACCOUNT ? [twRow(), twRow({ debitCredit: "DR", amount: "200", balance: "51,000.00", txTime: "" })] : [])),
@@ -79,8 +82,11 @@ function fakePortal(routes: Routes = {}) {
     calls.push({ path, requestBody: { ...requestBody }, resetFlow });
     const account = (requestBody.account ?? null) as string | null;
     const startIndex = requestBody.startIndex as number;
+    // The real portal answers `0999` to a search whose dates are not `YYYY-MM-DD`.
+    if (path.includes("/search/") && !(DASH_DATE.test(String(requestBody.startDate)) && DASH_DATE.test(String(requestBody.endDate))))
+      return { kind: "json", httpStatus: 200, text: JSON.stringify({ resultCode: "0999", resultDescription: "未知錯誤", resultBody: null }), date: DATE };
     switch (path) {
-      case ESUN_DEPOSIT_INIT_PATH: return ok({});
+      case ESUN_DEPOSIT_INIT_PATH: return route.init();
       case ESUN_DEPOSIT_PREQUERY_PATHS.tw: return route.twPrequery(account);
       case ESUN_DEPOSIT_PREQUERY_PATHS.fr: return route.frPrequery(account);
       case ESUN_DEPOSIT_SEARCH_PATHS.tw: return route.twSearch(account!, startIndex);
@@ -104,6 +110,44 @@ async function failure(routes: Routes): Promise<PreviewSourceFailure> {
   assert.ok(error instanceof PreviewSourceFailure, `expected a typed failure, got ${String(error)}`);
   return error;
 }
+
+test("the task-flow init reply may carry no result body, since only its result code is read", async () => {
+  const noBody = (resultBody?: unknown): EsunPortalReply =>
+    ({ kind: "json", httpStatus: 200, text: JSON.stringify({ resultCode: "0000", ...(resultBody === undefined ? {} : { resultBody }) }), date: DATE });
+  for (const init of [noBody(), noBody(null)]) {
+    const { collection: written } = await collection({ init: () => init });
+    assert.equal(written.accounts.length, 4);
+  }
+});
+
+test("a foreign-currency row dated by a single `date` date-time has no txDate or txTime", async () => {
+  const { collection: written } = await collection({
+    frSearch: () => ok(group([
+      { detailTitle: "Synthetic FX", date: "2026/10/02 14:03:22", currency: "JPY", amount: "500.5", balance: "9,000.5", debitCredit: "DB" },
+    ])),
+  });
+  const jpy = written.accounts.find((account) => account.currency === "JPY")!;
+  assert.deepEqual(jpy.transactions.map(({ amount, direction, postedAt }) => ({ amount, direction, postedAt })), [
+    { amount: "500.5", direction: "outflow", postedAt: { precision: "second", value: "2026-10-02T14:03:22" } },
+  ]);
+});
+
+test("a row with neither txDate nor date fails", async () => {
+  const error = await failure({ frSearch: () => ok(group([{ currency: "JPY", amount: "5", debitCredit: "CR" }])) });
+  assert.equal(error.reason, "unexpected-response");
+});
+
+test("the portal's own `DB` debit code is an outflow", async () => {
+  const { collection: written } = await collection({
+    twSearch: (account) => ok(group(account === TW_ACCOUNT ? [twRow({ debitCredit: "DB", amount: "300" })] : [])),
+  });
+  assert.deepEqual(written.accounts[0]!.transactions.map(({ amount, direction }) => [amount, direction]), [["300", "outflow"]]);
+});
+
+test("a task-flow init reply with another result code is still refused", async () => {
+  const error = await failure({ init: () => ({ kind: "json", httpStatus: 200, text: JSON.stringify({ resultCode: "9999" }), date: DATE }) });
+  assert.equal(error.reason, "unexpected-response");
+});
 
 test("NT-dollar and foreign-currency accounts are written with exact balances, directions, and three months of history", async () => {
   const { collection: written, calls } = await collection();
@@ -136,7 +180,7 @@ test("NT-dollar and foreign-currency accounts are written with exact balances, d
   ], "home/init starts every deposit flow, and each response is requested once");
   const search = calls.find((call) => call.path === ESUN_DEPOSIT_SEARCH_PATHS.tw)!.requestBody;
   assert.deepEqual(search, {
-    account: TW_ACCOUNT, startDate: "2026/08/01", endDate: "2026/10/15", startIndex: 1, count: 100, customerInputHashtag: [],
+    account: TW_ACCOUNT, startDate: "2026-08-01", endDate: "2026-10-15", startIndex: 1, count: 100, customerInputHashtag: [],
   });
 });
 
