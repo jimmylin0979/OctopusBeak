@@ -136,6 +136,7 @@ function createPage(options: {
   const page = {
     url: () => currentUrl,
     locator,
+    getByText: () => ({ async count() { return 0; } }),
     getByRole: (role: string, roleOptions?: { name?: string }) => {
       if (role === "alertdialog") poll();
       return locator(`role:${roleOptions?.name ?? ""}`);

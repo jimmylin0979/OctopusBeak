@@ -13,8 +13,7 @@ import {
   recordedRun,
   STARTED,
 } from "./sign-in-check-harness.ts";
-import { linebankSignInPlan } from "./linebank-statements.ts";
-import { signIn } from "./sign-in.ts";
+import { linebankSignIn } from "./linebank-statements.ts";
 
 const ORIGIN = "https://accessibility.linebank.com.tw";
 const LOGIN_URL = `${ORIGIN}/login`;
@@ -38,7 +37,7 @@ after(async () => {
 async function withLineBank(
   script: string,
   body: (page: Page) => Promise<void>,
-  options: Readonly<{ startAt?: string; notices?: number; submitButtons?: number }> = {},
+  options: Readonly<{ startAt?: string; notices?: number; submitButtons?: number; humanCheckWidget?: boolean }> = {},
 ): Promise<void> {
   const page = await browser.newPage();
   try {
@@ -46,8 +45,9 @@ async function withLineBank(
       const { pathname } = new URL(route.request().url());
       const button = `<button type="button" onclick="go()">登入友善網路銀行</button>`;
       const notice = `<div role="alertdialog" aria-label="公告"><p>系統公告</p><button type="button" onclick="this.parentElement.remove()">確定</button></div>`;
+      const widget = options.humanCheckWidget ? `<div class="cf-turnstile"><input type="checkbox" />驗證您是人類</div>` : "";
       const html = pathname === "/login"
-        ? `<input id="nationalId" /><input id="userId" /><input id="pw" type="password" />
+        ? `<input id="nationalId" /><input id="userId" /><input id="pw" type="password" />${widget}
           ${button.repeat(options.submitButtons ?? 1)}
           <script>
             function signedIn() { location.href = "/"; }
@@ -69,7 +69,7 @@ async function withLineBank(
 const submits = (page: Page) => page.evaluate(() => JSON.parse(sessionStorage.submits ?? "[]") as string[]);
 const visibleNotices = (page: Page) => page.getByRole("alertdialog").count();
 const signInLineBank = (run: ReturnType<typeof recordedRun>, page: Page) =>
-  signIn(run.context, page, LINEBANK_SOURCE, linebankSignInPlan(CREDENTIALS));
+  linebankSignIn(run.context, page, CREDENTIALS);
 
 test("LINE Bank signs in through the step without a stage and declares no session probe", () =>
   withLineBank("signedIn()", async (page) => {
@@ -117,6 +117,30 @@ test("LINE Bank refuses to submit unless exactly one submit button is visible", 
     assert.deepEqual(await submits(page), []);
     assert.deepEqual(run.codes, [STARTED, FAILED]);
   }, { submitButtons: 2 }));
+
+/** What the real page does on click while its human check is unsolved: a message, and nothing is sent. */
+const HUMAN_CHECK_REFUSES = `document.body.insertAdjacentHTML("beforeend", "<p>您尚未完成網站安全性驗證，請先進行驗證再繼續登入。</p>")`;
+
+test("LINE Bank fails at once as unsupported verification when its human check refuses the submit", () =>
+  withLineBank(HUMAN_CHECK_REFUSES, async (page) => {
+    const run = recordedRun(page, givesUp);
+    const startedAt = Date.now();
+    const error = await failure(signInLineBank(run, page));
+    assert.equal(run.classify(error), "verification-configuration-failed");
+    // The worker has no run events to read, so the error names its own Failure code (ADR 0068).
+    assert.equal((error as { errorCode?: string }).errorCode, "verification-configuration-failed");
+    assert.deepEqual(run.codes, [STARTED, FAILED, "signal:solver-challenge-unsupported"]);
+    assert.ok(Date.now() - startedAt < 10_000, "did not wait for the sign-in deadline");
+    assert.equal(page.url(), LOGIN_URL);
+  }));
+
+test("LINE Bank signs in as usual when its login page shows the human check but accepts the submit", () =>
+  withLineBank("signedIn()", async (page) => {
+    const run = recordedRun(page, givesUp);
+    assert.deepEqual(await signInLineBank(run, page), { usedExistingSession: false });
+    assert.deepEqual(run.codes, [STARTED, DONE]);
+    assert.equal(page.url(), HOME_URL);
+  }, { humanCheckWidget: true }));
 
 test("an existing LINE Bank session skips the form", () =>
   withLineBank("", async (page) => {

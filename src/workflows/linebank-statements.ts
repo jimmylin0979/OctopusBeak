@@ -39,7 +39,8 @@ import { CURRENT_DEPOSIT_BALANCE_ROUTE_CONTRACTS } from "../ledger/canonical/cur
 import { LINEBANK_CREDENTIAL_FIELDS, LINEBANK_PRODUCTS, LINEBANK_SOURCE } from "../lib/automation/server/sources/linebank.ts";
 import type { VerifiedRunInput, VerifiedWorkflowEntry } from "../lib/automation/server/verified-entry.ts";
 import { frameScope, type FrameScope } from "./frame-scope.ts";
-import { signIn, type FormPlan } from "./sign-in.ts";
+import { signIn, type FormPlan, type SignedIn } from "./sign-in.ts";
+import { FailureCodeError } from "../lib/automation/workflow-failures.ts";
 import { collapseSourceWhitespace } from "../lib/automation/source-text.ts";
 
 const LINEBANK_HOST = "accessibility.linebank.com.tw";
@@ -49,6 +50,15 @@ const TRANSACTION_URL = `https://${LINEBANK_HOST}/transaction`;
 const PAYABLES_PATH = CURRENT_DEPOSIT_BALANCE_ROUTE_CONTRACTS["linebank/domestic-deposit/current-balance-v1"].endpointPath;
 const ACCOUNTS_ENDPOINT = `${PAYABLES_PATH}?featureTypeCode=01`;
 const TRANSACTIONS_ENDPOINT = "/v1/account/history/transactions";
+/** What the login page says when its human check has not passed; it then sends nothing. */
+const HUMAN_CHECK_REFUSAL = "您尚未完成網站安全性驗證";
+
+class LineBankHumanCheckError extends FailureCodeError {
+  constructor() {
+    super("verification-configuration-failed", "LINE Bank's login page asks for a human check that the App cannot complete.");
+    this.name = "LineBankHumanCheckError";
+  }
+}
 
 /**
  * The account-list GET. Its Content-Type is the one the current-balance
@@ -699,13 +709,35 @@ export async function linebankAutoDismissApprovedAlert(
 export async function linebankIsSignedIn(scope: FrameScope): Promise<boolean> {
   const { page } = scope;
   const pathname = new URL(page.url()).pathname;
-  if (pathname === "/login") return false;
+  if (pathname === "/login") {
+    // The human check can only refuse here: the page then sends nothing, so waiting is pointless.
+    const refusal = page.getByText(HUMAN_CHECK_REFUSAL);
+    if (await scope.race(firstVisibleMatch(refusal))) throw new LineBankHumanCheckError();
+    return false;
+  }
   if (pathname === "/transaction") {
     return (
       (await scope.race(firstVisibleMatch(page.locator("#account-dropdown")))) !== null
     );
   }
   return (await scope.race(firstVisibleMatch(transactionLinkLocator(page)))) !== null;
+}
+
+/**
+ * The App has no solver for the login page's human check (Cloudflare
+ * Turnstile) and no human verification path (ADR 0039).
+ */
+export async function linebankSignIn(
+  context: WorkflowContext,
+  page: Page,
+  credentials: LineBankCredentials,
+): Promise<SignedIn> {
+  try {
+    return await signIn(context, page, LINEBANK_SOURCE, linebankSignInPlan(credentials));
+  } catch (error) {
+    if (error instanceof LineBankHumanCheckError) await context.signalEvent("solver-challenge-unsupported");
+    throw error;
+  }
 }
 
 /** Enter the transaction stage only after authentication has completed. */
@@ -1012,7 +1044,7 @@ async function runLineBankWorkflow(
   input: LineBankWorkflowInput,
 ): Promise<WorkflowRunResult> {
   return context.browser.withPage(async (page) => {
-    await signIn(context, page, LINEBANK_SOURCE, linebankSignInPlan(input.credentials));
+    await linebankSignIn(context, page, input.credentials);
     const scope = frameScope(page, context.signal);
     await linebankAutoDismissApprovedAlert(scope);
     await linebankEnsureTransactionPage(scope);
