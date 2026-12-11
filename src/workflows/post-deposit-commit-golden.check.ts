@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Page } from "playwright";
 import { postDetailLinkSelector } from "./post-statements.ts";
@@ -57,7 +58,11 @@ function raw(date: string, time: string, memo: string, flag: "+" | "-", amount: 
   return { PRS_DATE: date, TX_TIME: time, MEM: memo, ATTACH_COMMENT: "synthetic note", TX_AMT: amount, BAL_AMT: balance, DR_FLG: flag };
 }
 
-function statement(accountId: string, items: PostRawStatementRow[] | undefined): PostQueriedStatement {
+function statement(
+  accountId: string,
+  items: PostRawStatementRow[] | undefined,
+  startDate = "20260301",
+): PostQueriedStatement {
   const screen = {
     header: { EndBracket: false, OutputType: "Screen" },
     body: items === undefined ? {} : { host_rs_1: { ITEM: items } },
@@ -67,7 +72,7 @@ function statement(accountId: string, items: PostRawStatementRow[] | undefined):
     payload: [screen, end],
     requestPostData: JSON.stringify({
       header: { TxnCode: "EB100200", BizCode: "inquire" },
-      body: { _USER_ID: accountId, DATE: "20260301", END_DATE: "20260924" },
+      body: { _USER_ID: accountId, DATE: startDate, END_DATE: "20260924" },
     }),
   });
 }
@@ -121,6 +126,24 @@ async function run(
     return null;
   });
   return { output, error, errorCode, balanceReads, recorded: recorder.recorded() };
+}
+
+async function commitStaged(store: PGliteStore, recorded: Record<string, unknown>) {
+  const suffix = randomUUID();
+  const committed: { accountId: string; kind: "deposit" | "balance"; count: number }[] = [];
+  for (const { command } of stagedItems(recorded)) {
+    // Run two's capture ids repeat run one's (pinned clock, renumbered UUIDs), so give each its own.
+    const request = JSON.parse(JSON.stringify(command.request)
+      .replaceAll(/post-(?:financial-post-source|current)-[\w-]+/gu, (id) => `${id}-${suffix}`));
+    if (command.kind === PGLITE_CANONICAL_DEPOSIT_COMMIT_COMMAND) {
+      const receipt = await commitPGliteCanonicalDepositCapture(store, request as PGliteCanonicalDepositCommitRequest);
+      committed.push({ accountId: receipt.accountId, kind: "deposit", count: receipt.transactions.length });
+    } else {
+      const receipt = await commitPGliteCanonicalBalanceCapture(store, request as PGliteCanonicalBalanceCaptureRequest);
+      committed.push({ accountId: receipt.accountId, kind: "balance", count: receipt.revisionCount });
+    }
+  }
+  return committed;
 }
 
 test("Post two accounts with inflow and outflow rows and matched current balances", async (t) => {
@@ -192,6 +215,7 @@ test("Post zero-amount line is validated before it is skipped", () => {
     { PRS_DATE: "20260231" },
     { TX_TIME: "256000" },
     { TX_AMT: "0.0.0" },
+    { TX_AMT: "," },
     { BAL_AMT: "synthetic" },
   ];
   for (const fields of invalid) {
@@ -236,22 +260,32 @@ test("Post staged zero-transaction captures and their balances commit to the led
   const database = await createTestPGlite("ledger");
   t.after(() => database.close());
   const store = new PGliteStore(database);
-  const committed: { accountId: string; kind: string; count: number }[] = [];
-  for (const { command } of stagedItems(result.recorded)) {
-    if (command.kind === PGLITE_CANONICAL_DEPOSIT_COMMIT_COMMAND) {
-      const receipt = await commitPGliteCanonicalDepositCapture(store, command.request as unknown as PGliteCanonicalDepositCommitRequest);
-      committed.push({ accountId: receipt.accountId, kind: "deposit", count: receipt.transactions.length });
-    } else {
-      const receipt = await commitPGliteCanonicalBalanceCapture(store, command.request as unknown as PGliteCanonicalBalanceCaptureRequest);
-      committed.push({ accountId: receipt.accountId, kind: "balance", count: receipt.revisionCount });
-    }
-  }
+  const committed = await commitStaged(store, result.recorded);
   const [depositA, depositB, balanceA, balanceB] = committed;
   assert.deepEqual(committed.map(({ kind, count }) => [kind, count]), [
     ["deposit", 0], ["deposit", 0], ["balance", 1], ["balance", 1],
   ]);
   assert.notEqual(depositA!.accountId, depositB!.accountId);
   assert.deepEqual([balanceA!.accountId, balanceB!.accountId], [depositA!.accountId, depositB!.accountId]);
+});
+
+test("Post zero-only account whose earlier transaction has left the query window still commits", async (t) => {
+  const database = await createTestPGlite("ledger");
+  t.after(() => database.close());
+  const store = new PGliteStore(database);
+  const earlier = await run(t, [
+    statement(accountA, [raw("20260310", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
+  ], [currentBalance(accountA, "5678")]);
+  const before = await commitStaged(store, earlier.recorded);
+  t.mock.restoreAll();
+  const later = await run(t, [
+    statement(accountA, [raw("20260720", "080000", "Synthetic interest", "+", "0.00", "5,678")], "20260401"),
+  ], [currentBalance(accountA, "5678")]);
+  assert.equal(later.error, null);
+  const after = await commitStaged(store, later.recorded);
+  // The fixture reports one provider instant, so the unchanged balance adds no revision.
+  assert.deepEqual(after.map(({ kind, count }) => [kind, count]), [["deposit", 0], ["balance", 0]]);
+  assert.deepEqual(after.map(({ accountId }) => accountId), before.map(({ accountId }) => accountId));
 });
 
 test("Post account with no statement lines is left out and the other account still commits", async (t) => {

@@ -147,6 +147,8 @@ export function isValidPostZeroAmountLine(values: readonly string[]): boolean {
   return (
     validCalendarDate(date) &&
     validLocalSecond(time) &&
+    // A zero amount is still a number: separators alone are not one.
+    /\d/u.test(`${outflow}${inflow}`) &&
     validAmount(outflow) &&
     validAmount(inflow) &&
     balance !== "" &&
