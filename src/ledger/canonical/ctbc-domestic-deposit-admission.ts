@@ -162,6 +162,13 @@ function amountClass(value: string): "zero" | "nonzero" | "invalid" {
   if (!/^\d+(?:\.\d+)?$/.test(normalized)) return "invalid";
   return Number(normalized) === 0 ? "zero" : "nonzero";
 }
+/**
+ * A line whose outflow and inflow are both zero moves no money, so it is skipped rather than refused. Its
+ * balance still has to read as a number: the other fields are validated as for any line.
+ */
+export function isCtbcZeroAmountLine(values: readonly string[]): boolean {
+  return amountClass(values[4] ?? "") === "zero" && amountClass(values[5] ?? "") === "zero";
+}
 function cancellationMarker(values: readonly string[]): boolean {
   return /(?:沖正|沖銷|取消|更正|撤銷|reversal|reverse|cancel)/iu.test(
     values.join(" "),
@@ -483,7 +490,7 @@ function financialRecord(
       : outflowClass === "zero" && inflowClass === "nonzero"
         ? "inflow"
         : null;
-  if (!direction) diagnostics.push("amount-direction-invalid");
+  if (!direction && !isCtbcZeroAmountLine(cells)) diagnostics.push("amount-direction-invalid");
   if (cancellationMarker([cells[3] ?? "", cells[7] ?? ""]))
     diagnostics.push("cancellation-unsupported");
   const amount = direction
@@ -561,6 +568,19 @@ function financialRecord(
       transactionDateTimeLocal: `${transactionDate}T${transactionTime}`,
     },
   };
+}
+
+/**
+ * True when the row is a zero-amount line that passes the same per-row checks admission applies to every
+ * line (eight string fields, valid dates and time, readable balance, no cancellation marker). Only such a
+ * row may be skipped; any other row is left for admission to refuse.
+ */
+export function isCtbcValidZeroAmountRow(values: unknown): boolean {
+  if (!Array.isArray(values) || values.length !== 8 || values.some((item) => typeof item !== "string"))
+    return false;
+  if (!isCtbcZeroAmountLine(values)) return false;
+  const row = { rowOrdinal: 0, values } as CtbcDomesticDepositCaptureRow;
+  return financialRecord("", { rangeOrdinal: 0 } as CtbcDomesticDepositCaptureResponse, row).diagnostics.length === 0;
 }
 
 export function admitCtbcDomesticDepositFinancialCapture(
