@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isCalendarDate } from "../../lib/time/calendar-date.ts";
 import type {
   InvestmentCaptureInput,
   InvestmentExactAmount,
@@ -30,6 +31,8 @@ export type YuantaCanonicalInvestmentRow = {
   effectiveOn: string;
   quantity?: InvestmentExactAmount;
   valuation?: InvestmentMoney;
+  /** Provider-reported invested amount of a holding, in the holding's currency. */
+  cost?: InvestmentMoney;
   action?: InvestmentTransactionAction;
   cashEffect?: InvestmentMoney;
   /** Provider memo/description; null means the source did not provide one. */
@@ -101,16 +104,16 @@ export function assignYuantaInvestmentTransactionOccurrences(input: {
   occurrenceGroupCoverage: readonly CanonicalOccurrenceGroupCoverage[];
 }): YuantaCanonicalInvestmentRow[] {
   const history = input.transactionHistory;
-  if (!history?.complete || !isIsoCalendarDate(history.startDate) ||
-      !isIsoCalendarDate(history.endDate) || history.startDate > history.endDate)
+  if (!history?.complete || !isCalendarDate(history.startDate) ||
+      !isCalendarDate(history.endDate) || history.startDate > history.endDate)
     throw new Error("Yuanta occurrence groups require a complete transaction-history range.");
 
   const coverageByScope = new Map<string, CanonicalOccurrenceGroupCoverage>();
   for (const coverage of input.occurrenceGroupCoverage) {
     if (!/^sha256:[A-Za-z0-9_-]+$/u.test(coverage.scopeKey) ||
         coverage.contractVersion !== input.contractVersion ||
-        !isIsoCalendarDate(coverage.startDate) ||
-        !isIsoCalendarDate(coverage.endDate) ||
+        !isCalendarDate(coverage.startDate) ||
+        !isCalendarDate(coverage.endDate) ||
         coverage.startDate > coverage.endDate ||
         coverage.startDate < history.startDate ||
         coverage.endDate > history.endDate ||
@@ -244,6 +247,7 @@ export function buildYuantaInvestmentCapture(
       securityKey: `${input.sourceId}:${row.producerSecurityId}`,
       quantity: row.quantity,
       valuation: row.valuation,
+      ...(row.cost ? { cost: row.cost } : {}),
       effectiveOn: row.effectiveOn,
       observedAt: input.observedAt,
       effectiveTimeEvidence: {
@@ -262,7 +266,7 @@ export function buildYuantaInvestmentCapture(
               throw new Error("Yuanta holding lot requires complete source values and basis evidence.");
             return {
               sourceRecordKey: lot.sourceRecordKey, securityKey: `${input.sourceId}:${lot.producerSecurityId}`, quantity: lot.quantity,
-              valuation: lot.valuation, effectiveOn: lot.effectiveOn,
+              valuation: lot.valuation, ...(lot.cost ? { cost: lot.cost } : {}), effectiveOn: lot.effectiveOn,
               effectiveTimeEvidence: {
                 kind: "source-reported-as-of" as const,
                 sourceRecordKey: lot.sourceRecordKey,
@@ -304,10 +308,4 @@ export function buildYuantaInvestmentCapture(
       };
     }),
   };
-}
-
-function isIsoCalendarDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
 }

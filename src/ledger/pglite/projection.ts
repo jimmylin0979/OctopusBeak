@@ -11,10 +11,22 @@ import {
 import {
   derivePGliteKindCategory,
   derivePGliteTransactionKind,
+  type CreditCardStatementFigureMatch,
+  type OwnAccountTransferMatch,
   type PGliteAccountEvent,
   type PGliteProjectionRelations,
   type PGliteProjectionTransaction,
 } from "./enrichment.ts";
+import { accountNumberComparisonKey, memoAccountReference } from "../canonical/memo-account-reference.ts";
+import { transactionEnrichmentAtSql } from "./enrichment-selection-sql.ts";
+import { transactionCategorizationAtSql } from "./user-assertion-selection-sql.ts";
+import { dayGap } from "../canonical/cash-flow-transfer-rules.ts";
+import { COUNTED_ACCOUNT_SQL, readPGliteCoveredAccountIds } from "./direct-source-precedence.ts";
+import { parseExactDecimalLexeme } from "../canonical/exact-decimal-lexeme.ts";
+import { amountKey } from "./preview-core.ts";
+import { readPreviewStatementFigures } from "./preview-credit.ts";
+import { readMatchEvidenceRejections, type MatchEvidenceRejections } from "./match-evidence-rejection.ts";
+import { sourceInstitution } from "../../lib/institutions/institutions.ts";
 
 export type PGliteCanonicalProjectionContext = Readonly<{
   commitId: Uint8Array;
@@ -487,9 +499,10 @@ export async function refreshGenerationTransactionCategorizations(
   transaction: PGliteTransaction,
   generationId: number,
   affected: readonly Uint8Array[],
-  projectionCommitId: Uint8Array,
+  commit: Readonly<{ id: Uint8Array; sequence: number }>,
 ): Promise<void> {
   if (affected.length === 0) return;
+  const selected = transactionCategorizationAtSql({ cutoffSequence: commit.sequence, transactionIds: affected });
   await writeProjectedRows(transaction, {
     table: "projection_generation_transaction_categorizations",
     keys: ["generation_id", "transaction_id", "assertion_id", "component_ordinal"],
@@ -503,62 +516,23 @@ export async function refreshGenerationTransactionCategorizations(
     stamps: ["projection_commit_id"],
     scope: `target.generation_id = ? AND target.transaction_id IN (${inList(affected)})`,
     scopeParams: [generationId, ...affected],
-    source: `WITH active_user AS (
-       SELECT assertion.assertion_id, assertion.transaction_id,
-              ROW_NUMBER() OVER (
-                PARTITION BY assertion.transaction_id
-                ORDER BY created.commit_sequence DESC, encode(assertion.assertion_id, 'hex') DESC
-              ) AS rank
-         FROM assertions assertion
-         JOIN canonical_commits created ON created.commit_id = assertion.created_commit_id
-        WHERE assertion.target_kind = 'transaction'
-          AND assertion.field_name = 'category'
-          AND assertion.origin = 'user'
-          AND assertion.transaction_id IN (${inList(affected)})
-          AND COALESCE((
-            SELECT transition.event_kind
-              FROM assertion_transitions transition
-              JOIN canonical_commits event_commit ON event_commit.commit_id = transition.commit_id
-             WHERE transition.assertion_id = assertion.assertion_id
-             ORDER BY event_commit.commit_sequence DESC, encode(transition.event_id, 'hex') DESC
-             LIMIT 1
-          ), 'observed') NOT IN ('withdrawn', 'superseded')
-     ), selected AS (
-       SELECT active_user.assertion_id, active_user.transaction_id,
-              generation_row.revision_id, revision.amount_coefficient, revision.amount_scale, revision.currency
-         FROM active_user
-         JOIN projection_generation_transactions generation_row
-           ON generation_row.generation_id = ? AND generation_row.transaction_id = active_user.transaction_id
-         JOIN transaction_revisions revision ON revision.revision_id = generation_row.revision_id
-        WHERE active_user.rank = 1
-     )
-     SELECT ?::bigint AS generation_id, selected.transaction_id, selected.revision_id, value.assertion_id,
-            'single' AS mode, value.category_code, value.taxonomy_id, value.taxonomy_version,
-            NULL AS allocation_set_id, 0 AS component_ordinal,
-            NULL AS amount_coefficient, NULL AS amount_scale, NULL AS amount_currency,
-            NULL AS booked_coefficient, NULL AS booked_scale, NULL AS booked_currency,
-            NULL AS conversion_evidence_kind, NULL AS conversion_evidence_id, NULL AS conversion_from_currency,
-            NULL AS conversion_to_currency, NULL AS conversion_evidence_json, NULL AS conversion_id,
+    source: `SELECT ?::bigint AS generation_id, selected.transaction_id, generation_row.revision_id, selected.assertion_id,
+            selected.mode, selected.category_code, selected.taxonomy_id, selected.taxonomy_version,
+            selected.allocation_set_id, selected.component_ordinal,
+            selected.amount_coefficient, selected.amount_scale, selected.amount_currency,
+            selected.booked_coefficient, selected.booked_scale, selected.booked_currency,
+            selected.conversion_evidence_kind, selected.conversion_evidence_id, selected.conversion_from_currency,
+            selected.conversion_to_currency, selected.conversion_evidence_json, selected.conversion_id,
             ?::bytea AS projection_commit_id
-       FROM selected
-       JOIN transaction_categorization_values value ON value.assertion_id = selected.assertion_id
-      WHERE value.mode = 'single'
-     UNION ALL
-     SELECT ?::bigint, selected.transaction_id, selected.revision_id, value.assertion_id, 'allocated', component.category_code,
-            component.taxonomy_id, component.taxonomy_version, component.allocation_set_id, component.component_ordinal,
-            component.amount_coefficient, component.amount_scale, component.amount_currency,
-            component.booked_coefficient, component.booked_scale, component.booked_currency,
-            component.conversion_evidence_kind, component.conversion_evidence_id, component.conversion_from_currency,
-            component.conversion_to_currency, component.conversion_evidence_json, component.conversion_id, ?::bytea
-       FROM selected
-       JOIN transaction_categorization_values value ON value.assertion_id = selected.assertion_id
-       JOIN category_allocation_sets allocation ON allocation.allocation_set_id = value.allocation_set_id
-       JOIN category_allocation_components component ON component.allocation_set_id = allocation.allocation_set_id
-      WHERE value.mode = 'allocated'
-        AND allocation.booked_currency = selected.currency
-        AND allocation.booked_coefficient::numeric * power(10::numeric, -allocation.booked_scale)
-          = selected.amount_coefficient::numeric * power(10::numeric, -selected.amount_scale)`,
-    sourceParams: [...affected, generationId, generationId, projectionCommitId, generationId, projectionCommitId],
+       FROM (${selected.sql}) selected
+       JOIN projection_generation_transactions generation_row
+         ON generation_row.generation_id = ? AND generation_row.transaction_id = selected.transaction_id
+       JOIN transaction_revisions revision ON revision.revision_id = generation_row.revision_id
+      WHERE selected.mode = 'single'
+         OR (selected.allocation_booked_currency = revision.currency
+             AND selected.allocation_booked_coefficient::numeric * power(10::numeric, -selected.allocation_booked_scale)
+               = revision.amount_coefficient::numeric * power(10::numeric, -revision.amount_scale))`,
+    sourceParams: [generationId, commit.id, ...selected.params, generationId],
   });
 }
 
@@ -566,7 +540,7 @@ async function syncGenerationTransactions(
   transaction: PGliteTransaction,
   generationId: number,
   affected: readonly Uint8Array[],
-  projectionCommitId: Uint8Array,
+  commit: Readonly<{ id: Uint8Array; sequence: number }>,
 ): Promise<void> {
   if (affected.length === 0) return;
   // A selection or categorization row references its generation transaction,
@@ -614,7 +588,7 @@ async function syncGenerationTransactions(
     sourceParams: [generationId, ...affected],
   });
   await syncGenerationTransactionFields(transaction, generationId, affected);
-  await refreshGenerationTransactionCategorizations(transaction, generationId, affected, projectionCommitId);
+  await refreshGenerationTransactionCategorizations(transaction, generationId, affected, commit);
 }
 
 async function updateGenerationKnowledge(
@@ -861,6 +835,8 @@ function accountEvent(row: Row): PGliteAccountEvent | null {
   return null;
 }
 
+const DEPOSIT_STREAMS: ReadonlySet<string> = new Set(["domestic-deposit", "foreign-currency-deposit"]);
+
 function exactAmountKey(coefficient: string, scale: number): string {
   let digits = coefficient;
   let normalizedScale = scale;
@@ -871,10 +847,94 @@ function exactAmountKey(coefficient: string, scale: number): string {
   return `${BigInt(digits).toString()}:${normalizedScale}`;
 }
 
+/** The exact-amount key of a decimal lexeme such as a Preview amount, comparable with `exactAmountKey`. */
+function decimalAmountKey(lexeme: string): string {
+  const { coefficient, scale } = parseExactDecimalLexeme(amountKey(lexeme));
+  return exactAmountKey(coefficient.toString(), scale);
+}
+
+/** One amount a card Statement asks for, and the window in which a deposit outflow equal to it pays that Statement. */
+type StatementFigure = Readonly<{
+  match: CreditCardStatementFigureMatch;
+  from: string;
+  dueDate: string;
+  currency: string;
+  amount: string;
+}>;
+
+/**
+ * Every Statement figure a deposit outflow may pay (ADR 0171): the total and
+ * minimum of each Credit Card Billing Statement's latest revision, from its
+ * issue date, and the figures of each visible Preview card statement, from its
+ * closing date or cycle end. They form one candidate set. A minimum equal to
+ * its own total is that one candidate, not a second. A Preview figure with the
+ * institution, amount, currency and due date of a canonical one is the same
+ * card's statement seen twice, so the canonical figure alone is the candidate.
+ */
+async function readStatementFigures(transaction: PGliteTransaction): Promise<StatementFigure[]> {
+  const statementRows = await query<Row>(
+    transaction,
+    `SELECT statement.statement_id, revision.statement_revision_id, account.institution_key,
+            revision.issue_date, revision.due_date, revision.currency,
+            revision.balance_coefficient, revision.balance_scale,
+            revision.minimum_coefficient, revision.minimum_scale
+       FROM canonical_credit_card_statements statement
+       JOIN financial_accounts account ON account.account_id = statement.account_id
+       JOIN canonical_credit_card_statement_revisions revision
+         ON revision.statement_id = statement.statement_id
+      WHERE revision.revision_number = (
+        SELECT MAX(latest.revision_number)
+          FROM canonical_credit_card_statement_revisions latest
+         WHERE latest.statement_id = revision.statement_id
+      )`,
+  );
+  const sameBill = (institution: string, figure: Pick<StatementFigure, "amount" | "currency" | "dueDate">) =>
+    JSON.stringify([institution, figure.amount, figure.currency, figure.dueDate]);
+  const canonicalBills = new Set<string>();
+  const canonical = statementRows.flatMap((row): StatementFigure[] => {
+    const revisionId = idText(row.statement_revision_id, "Credit-card statement revision");
+    const window = { from: String(row.issue_date), dueDate: String(row.due_date), currency: String(row.currency) };
+    const total = exactAmountKey(String(row.balance_coefficient), Number(row.balance_scale));
+    const minimum = row.minimum_coefficient == null
+      ? null
+      : exactAmountKey(String(row.minimum_coefficient), Number(row.minimum_scale));
+    const figures: StatementFigure[] = [
+      { ...window, match: { origin: "canonical", revisionId, figure: "total" }, amount: total },
+      ...(minimum === null || minimum === total ? [] : [{ ...window, match: { origin: "canonical" as const, revisionId, figure: "minimum" as const }, amount: minimum }]),
+    ];
+    for (const figure of figures) canonicalBills.add(sameBill(String(row.institution_key), figure));
+    return figures;
+  });
+  const preview = (await readPreviewStatementFigures(transaction))
+    .filter((figure) => !canonicalBills.has(sameBill(figure.institution, { ...figure, amount: decimalAmountKey(figure.amount) })))
+    .map((figure): StatementFigure => ({
+      match: { origin: "preview", previewAccountId: figure.previewAccountId, statementKey: figure.statementKey, figure: figure.figure },
+      from: figure.from,
+      dueDate: figure.dueDate,
+      currency: figure.currency,
+      amount: decimalAmountKey(figure.amount),
+    }));
+  return [...canonical, ...preview];
+}
+
+/** Whether a row is a deposit outflow of a Statement figure's amount and currency, dated inside its window. */
+function paysFigure(
+  row: Pick<PGliteProjectionTransaction, "stream" | "direction" | "currency" | "effectiveOn" | "amountCoefficient" | "amountScale">,
+  figure: Omit<StatementFigure, "match">,
+): boolean {
+  return DEPOSIT_STREAMS.has(row.stream) &&
+    row.direction === "outflow" &&
+    figure.currency === row.currency &&
+    row.effectiveOn >= figure.from &&
+    row.effectiveOn <= figure.dueDate &&
+    figure.amount === exactAmountKey(row.amountCoefficient, row.amountScale);
+}
+
 async function relationMap(
   transaction: PGliteTransaction,
   rows: readonly PGliteProjectionTransaction[],
   cutoffSequence: number,
+  rejections: MatchEvidenceRejections,
 ): Promise<Map<string, PGliteProjectionRelations>> {
   const result = new Map<string, PGliteProjectionRelations>();
   const add = (id: string, update: Partial<PGliteProjectionRelations>) => {
@@ -943,55 +1003,283 @@ async function relationMap(
   );
   for (const row of exactLoans)
     add(idText(row.transaction_id, "Loan repayment transaction"), { activeLoanRepayment: true });
-  const statementRows = await query<Row>(
-    transaction,
-    `SELECT statement.statement_id, revision.statement_revision_id,
-            revision.issue_date, revision.due_date, revision.currency,
-            revision.balance_coefficient, revision.balance_scale
-       FROM canonical_credit_card_statements statement
-       JOIN canonical_credit_card_statement_revisions revision
-         ON revision.statement_id = statement.statement_id
-      WHERE revision.revision_number = (
-        SELECT MAX(latest.revision_number)
-          FROM canonical_credit_card_statement_revisions latest
-         WHERE latest.statement_id = revision.statement_id
-      )`,
-  );
-  const statements = statementRows.map((row) => ({
-    id: idText(row.statement_revision_id, "Credit-card statement revision"),
-    issueDate: String(row.issue_date),
-    dueDate: String(row.due_date),
-    currency: String(row.currency),
-    amount: exactAmountKey(String(row.balance_coefficient), Number(row.balance_scale)),
-  }));
+  const figures = await readStatementFigures(transaction);
   for (const row of rows) {
-    if (row.stream !== "domestic-deposit" && row.stream !== "foreign-currency-deposit") continue;
-    if (row.direction !== "outflow") continue;
-    const amount = exactAmountKey(row.amountCoefficient, row.amountScale);
-    const matching = statements.filter((statement) =>
-      statement.currency === row.currency &&
-      row.effectiveOn >= statement.issueDate &&
-      row.effectiveOn <= statement.dueDate &&
-      statement.amount === amount,
-    );
-    if (matching.length === 1)
-      add(row.transactionId, { creditCardStatementRevisionId: matching[0]!.id });
+    // A row whose Statement match the person rejected pays no figure (ADR 0172).
+    if (rejections.get(row.transactionId)?.includes("statement-figure")) continue;
+    const matching = figures.filter((figure) => paysFigure(row, figure));
+    if (matching.length === 1) add(row.transactionId, { creditCardStatementFigure: matching[0]!.match });
   }
   return result;
+}
+
+const OWN_ACCOUNT_TRANSFER_WINDOW_DAYS = 3;
+
+/** A posted deposit row as the own-account number match reads it. */
+type DepositLeg = Readonly<{
+  transactionId: string;
+  accountId: string;
+  direction: "inflow" | "outflow";
+  amount: string;
+  currency: string;
+  effectiveOn: string;
+  /** Another of the person's deposit accounts its note names in full. */
+  named: Readonly<{ accountId: string; contractVersion: OwnAccountTransferMatch["contractVersion"] }> | null;
+}>;
+
+type OwnAccountTransfers = Readonly<{
+  matches: ReadonlyMap<string, OwnAccountTransferMatch>;
+  /** Rows whose match the refreshed ones can change, which the refresh re-derives with them. */
+  partners: readonly string[];
+}>;
+
+/**
+ * Own-account transfers proven by a complete account number in a deposit
+ * row's note (ADR 0171). A row naming another of the person's uncovered
+ * deposit accounts is a match. On the named account, a row at most 3 days
+ * away with the same amount and currency and the opposite direction is a
+ * candidate; it is the counterpart when it is the naming row's only candidate
+ * and that naming row is the only one it is a candidate of.
+ *
+ * `refreshed` null reads every row. Otherwise it reads rows within four
+ * windows of the refreshed ones, so each naming row within two windows sees
+ * all its candidates and their other naming rows; those naming rows and their
+ * candidates are the partners. A row whose counterpart match named a
+ * refreshed row is a partner too, so it loses the match once that row no
+ * longer chooses it.
+ *
+ * A row whose number match the person rejected names no account, and a row
+ * with either own-account match rejected is no row's candidate (ADR 0172).
+ */
+async function ownAccountTransfers(
+  transaction: PGliteTransaction,
+  refreshed: Readonly<{ rows: readonly PGliteProjectionTransaction[]; ids: readonly Uint8Array[] }> | null,
+  cutoffSequence: number,
+  rejections: MatchEvidenceRejections,
+): Promise<OwnAccountTransfers> {
+  const dates = refreshed?.rows.filter((row) => DEPOSIT_STREAMS.has(row.stream)).map((row) => row.effectiveOn).sort();
+  const span = dates === undefined ? null : dates.length === 0 ? undefined : { from: dates[0]!, to: dates.at(-1)! };
+  // Only a deposit row names a counterpart. A refreshed id with no current row,
+  // such as a withdrawn one, may have been one.
+  const mayHaveNamed = refreshed !== null && ((dates?.length ?? 0) > 0 || refreshed.ids.length > refreshed.rows.length);
+  const priorCounterparts = !mayHaveNamed ? [] : await query<Row>(
+    transaction,
+    `SELECT current.transaction_id
+       FROM current_transaction_enrichment current
+       JOIN enrichment_run_outputs output
+         ON output.transaction_id = current.transaction_id AND output.field_name = 'kind'
+        AND output.assertion_id = current.assertion_id
+      WHERE current.field_name = 'kind' AND current.value_text = 'transfer.internal'
+        AND output.source_field = 'naming_transaction_id'
+        AND output.source_value_text = ANY(?::text[])`,
+    [refreshed.ids.map((id) => idText(id, "Refreshed transaction"))],
+  );
+  const partners = new Set(priorCounterparts.map((row) => idText(row.transaction_id, "Prior counterpart transaction")));
+  if (span === undefined) return { matches: new Map(), partners: [...partners] };
+
+  const accounts = await query<Row>(
+    transaction,
+    `SELECT account.account_id, account.account_no
+       FROM financial_accounts account
+       JOIN canonical_commits created ON created.commit_id = account.created_commit_id
+      WHERE account.account_type = 'depository'
+        AND account.stream IN ('domestic-deposit', 'foreign-currency-deposit')
+        AND created.commit_sequence <= ?
+        AND ${COUNTED_ACCOUNT_SQL("account.account_id")}`,
+    [cutoffSequence, await readPGliteCoveredAccountIds(transaction, cutoffSequence)],
+  );
+  const accountsByNumber = new Map<string, string[]>();
+  for (const row of accounts) {
+    const key = row.account_no == null ? null : accountNumberComparisonKey(String(row.account_no));
+    if (key !== null) accountsByNumber.set(key, [...(accountsByNumber.get(key) ?? []), idText(row.account_id, "Owned deposit account")]);
+  }
+  const owned = new Set(accounts.map((row) => idText(row.account_id, "Owned deposit account")));
+  const reach = 4 * OWN_ACCOUNT_TRANSFER_WINDOW_DAYS;
+  const legRows = await query<Row>(
+    transaction,
+    `SELECT current_row.transaction_id, financial.account_id, revision.direction,
+            revision.amount_coefficient, revision.amount_scale, revision.currency,
+            revision.effective_on, revision.description,
+            connection.integration_namespace, account.stream
+       FROM current_transactions current_row
+       JOIN canonical_commits revised ON revised.commit_id = current_row.revision_commit_id
+       JOIN transaction_revisions revision ON revision.revision_id = current_row.revision_id
+       JOIN financial_transactions financial ON financial.transaction_id = current_row.transaction_id
+       JOIN financial_accounts account ON account.account_id = financial.account_id
+       JOIN source_connections connection ON connection.source_connection_id = account.source_connection_id
+      WHERE account.stream IN ('domestic-deposit', 'foreign-currency-deposit')
+        AND revised.commit_sequence <= ?
+        AND revision.posting_status = 'posted'
+        AND revision.economic_status = 'normal'
+        AND revision.administrative_state = 'active'
+        ${span === null ? "" : `AND revision.effective_on BETWEEN to_char(?::date - ${reach}, 'YYYY-MM-DD') AND to_char(?::date + ${reach}, 'YYYY-MM-DD')`}`,
+    span === null ? [cutoffSequence] : [cutoffSequence, span.from, span.to],
+  );
+  const legs = legRows.flatMap((row): DepositLeg[] => {
+    const accountId = idText(row.account_id, "Deposit leg account");
+    if (!owned.has(accountId)) return [];
+    const reference = memoAccountReference(
+      { integrationNamespace: String(row.integration_namespace), stream: String(row.stream) },
+      row.description == null ? null : String(row.description),
+    );
+    const key = reference && accountNumberComparisonKey(reference.accountDigits);
+    const namedIds = key ? accountsByNumber.get(key) : undefined;
+    const transactionId = idText(row.transaction_id, "Deposit leg");
+    const namedId = namedIds?.length === 1 && !rejections.get(transactionId)?.includes("account-number") ? namedIds[0]! : null;
+    return [{
+      transactionId,
+      accountId,
+      direction: String(row.direction) as "inflow" | "outflow",
+      amount: exactAmountKey(String(row.amount_coefficient), Number(row.amount_scale)),
+      currency: String(row.currency),
+      effectiveOn: String(row.effective_on),
+      named: reference && namedId !== null && namedId !== accountId
+        ? { accountId: namedId, contractVersion: reference.contractVersion }
+        : null,
+    }];
+  });
+  const eligible = (leg: DepositLeg) => {
+    const rejected = rejections.get(leg.transactionId) ?? [];
+    return !rejected.includes("account-number") && !rejected.includes("account-number-counterpart");
+  };
+  const opposite = (left: DepositLeg, right: DepositLeg) =>
+    left.direction !== right.direction &&
+    left.amount === right.amount &&
+    left.currency === right.currency &&
+    dayGap(left.effectiveOn, right.effectiveOn) <= OWN_ACCOUNT_TRANSFER_WINDOW_DAYS;
+  const naming = legs.filter((leg) => leg.named !== null);
+  const byAccount = (rows: readonly DepositLeg[], accountOf: (leg: DepositLeg) => string) => {
+    const grouped = new Map<string, DepositLeg[]>();
+    for (const leg of rows) {
+      const group = grouped.get(accountOf(leg));
+      if (group) group.push(leg);
+      else grouped.set(accountOf(leg), [leg]);
+    }
+    return grouped;
+  };
+  const legsByAccount = byAccount(legs, (leg) => leg.accountId);
+  const namingByNamedAccount = byAccount(naming, (leg) => leg.named!.accountId);
+  const candidatesOf = new Map(naming.map((leg) => [
+    leg.transactionId,
+    (legsByAccount.get(leg.named!.accountId) ?? []).filter((candidate) => eligible(candidate) && opposite(leg, candidate)),
+  ]));
+  const namersOf = (candidate: DepositLeg) =>
+    (namingByNamedAccount.get(candidate.accountId) ?? []).filter((leg) => opposite(leg, candidate));
+
+  const matches = new Map<string, OwnAccountTransferMatch>();
+  for (const leg of naming)
+    matches.set(leg.transactionId, { evidence: "own-account-number", namedAccountId: leg.named!.accountId, contractVersion: leg.named!.contractVersion });
+  for (const leg of naming) {
+    const candidates = candidatesOf.get(leg.transactionId)!;
+    if (candidates.length !== 1 || matches.has(candidates[0]!.transactionId)) continue;
+    const namers = namersOf(candidates[0]!);
+    if (namers.length === 1)
+      matches.set(candidates[0]!.transactionId, { evidence: "own-account-number-counterpart", namingTransactionId: leg.transactionId, contractVersion: leg.named!.contractVersion });
+  }
+  if (span !== null) {
+    const near = (leg: DepositLeg) =>
+      (leg.effectiveOn >= span.from || dayGap(leg.effectiveOn, span.from) <= 2 * OWN_ACCOUNT_TRANSFER_WINDOW_DAYS) &&
+      (leg.effectiveOn <= span.to || dayGap(leg.effectiveOn, span.to) <= 2 * OWN_ACCOUNT_TRANSFER_WINDOW_DAYS);
+    for (const leg of naming.filter(near)) {
+      partners.add(leg.transactionId);
+      for (const candidate of candidatesOf.get(leg.transactionId)!) partners.add(candidate.transactionId);
+    }
+  }
+  return { matches, partners: [...partners] };
+}
+
+/**
+ * Every row whose own-account match a rejection on `transactionId`, or its
+ * withdrawal, can move (ADR 0172): the row and the partners a refresh of it
+ * re-derives, read as if the row carried no rejection. A rejected row names
+ * nothing and is no candidate, so that reading holds the rows of both sides
+ * of the decision: the naming rows within reach, all their candidates, and
+ * the rows whose counterpart match names the row.
+ */
+export async function readPGliteOwnAccountTransferPartners(
+  transaction: PGliteTransaction,
+  transactionId: string,
+  cutoffSequence: number,
+): Promise<readonly string[]> {
+  const id = bytes(transactionId.replaceAll("-", ""), "Own-account transfer row");
+  const rows = await readCurrentTransactions(transaction, [id]);
+  const rejections = new Map(await readMatchEvidenceRejections(transaction, cutoffSequence));
+  rejections.delete(transactionId);
+  const { partners } = await ownAccountTransfers(transaction, { rows, ids: [id] }, cutoffSequence, rejections);
+  return [...new Set([transactionId, ...partners])];
+}
+
+/**
+ * Whether a deposit account a note can name in full (ADR 0171) is owned at
+ * the cutoff but was not at the last projection: it was created since, or it
+ * is an intermediary-source account a direct source no longer covers. Notes
+ * naming it can lie anywhere in time, so the caller then re-derives every Kind.
+ */
+async function ownsNewNameableAccount(transaction: PGliteTransaction, cutoffSequence: number): Promise<boolean> {
+  const last = await first<Row>(
+    transaction,
+    `SELECT projected.commit_sequence
+       FROM current_projection_state state
+       JOIN canonical_commits projected ON projected.commit_id = state.commit_id
+      WHERE state.generation = 1`,
+  );
+  if (!last) return false;
+  const lastSequence = Number(last.commit_sequence);
+  const numbered = (await query<Row>(
+    transaction,
+    `SELECT encode(account.account_id, 'hex') AS account_id, account.account_no,
+            connection.integration_namespace, created.commit_sequence
+       FROM financial_accounts account
+       JOIN source_connections connection ON connection.source_connection_id = account.source_connection_id
+       JOIN canonical_commits created ON created.commit_id = account.created_commit_id
+      WHERE account.account_type = 'depository'
+        AND account.stream IN ('domestic-deposit', 'foreign-currency-deposit')
+        AND account.account_no IS NOT NULL
+        AND created.commit_sequence <= ?`,
+    [cutoffSequence],
+  )).filter((row) => accountNumberComparisonKey(String(row.account_no)) !== null);
+  const created = numbered.filter((row) => Number(row.commit_sequence) > lastSequence);
+  // Only an intermediary-source account is ever covered, so only one can stop being covered.
+  const coverable = numbered.filter((row) =>
+    Number(row.commit_sequence) <= lastSequence && sourceInstitution(String(row.integration_namespace))?.kind === "intermediary");
+  if (created.length === 0 && coverable.length === 0) return false;
+  const coveredNow = new Set(await readPGliteCoveredAccountIds(transaction, cutoffSequence));
+  if (created.some((row) => !coveredNow.has(String(row.account_id)))) return true;
+  const uncovered = coverable.filter((row) => !coveredNow.has(String(row.account_id)));
+  if (uncovered.length === 0) return false;
+  const coveredBefore = new Set(await readPGliteCoveredAccountIds(transaction, lastSequence));
+  return uncovered.some((row) => coveredBefore.has(String(row.account_id)));
 }
 
 async function refreshCurrentEnrichment(
   transaction: PGliteTransaction,
   context: PGliteCanonicalProjectionContext,
-  rows: readonly PGliteProjectionTransaction[],
-  affected: readonly Uint8Array[],
+  refreshedRows: readonly PGliteProjectionTransaction[],
+  refreshedIds: readonly Uint8Array[],
 ): Promise<PGliteCanonicalProjectionContext> {
   const refreshAll = context.refreshEnrichmentAll === true;
+  const rejections = await readMatchEvidenceRejections(transaction, context.cutoffSequence);
+  const transfers = await ownAccountTransfers(
+    transaction,
+    refreshAll ? null : { rows: refreshedRows, ids: refreshedIds },
+    context.cutoffSequence,
+    rejections,
+  );
+  const refreshedHex = new Set(refreshedIds.map((id) => Buffer.from(id).toString("hex")));
+  const partnerIds = transfers.partners
+    .map((id) => bytes(id.replaceAll("-", ""), "Own-account transfer partner"))
+    .filter((id) => !refreshedHex.has(Buffer.from(id).toString("hex")));
+  const rows = partnerIds.length === 0 ? refreshedRows : [...refreshedRows, ...await readCurrentTransactions(transaction, partnerIds)];
+  const affected = [...refreshedIds, ...partnerIds];
   const prior = await query<Row>(
     transaction,
-    `SELECT current.transaction_id, current.assertion_id, current.value_text, current.route_id, assertion.rule_lineage
+    `SELECT current.transaction_id, current.assertion_id, current.value_text, current.route_id, assertion.rule_lineage,
+            output.source_field, output.source_value_text, output.provenance_json::jsonb ->> 'evidenceKind' AS evidence_kind
        FROM current_transaction_enrichment current
        JOIN assertions assertion ON assertion.assertion_id = current.assertion_id
+       LEFT JOIN enrichment_run_outputs output
+         ON output.transaction_id = current.transaction_id AND output.field_name = 'kind'
+        AND output.assertion_id = current.assertion_id
       WHERE current.field_name = 'kind' AND current.origin = 'derived'
         ${refreshAll ? "" : `AND current.transaction_id IN (${inList(affected)})`}`,
     refreshAll ? [] : affected,
@@ -1033,7 +1321,18 @@ async function refreshCurrentEnrichment(
     ],
   );
   const sourceKindIds = new Set(sourceKinds.map((row) => idText(row.transaction_id, "Source kind transaction")));
-  const relations = await relationMap(transaction, rows, context.cutoffSequence);
+  const relations = await relationMap(transaction, rows, context.cutoffSequence, rejections);
+  const matched = [...transfers.matches];
+  for (const [id, ownAccountTransfer] of matched)
+    if (ownAccountTransfer.evidence === "own-account-number") relations.set(id, { ...relations.get(id), ownAccountTransfer });
+  // A counterpart takes the naming row's Kind, so only a naming row the match made transfer.internal has one.
+  const rowById = new Map(rows.map((row) => [row.transactionId, row]));
+  for (const [id, ownAccountTransfer] of matched) {
+    if (ownAccountTransfer.evidence !== "own-account-number-counterpart") continue;
+    const naming = rowById.get(ownAccountTransfer.namingTransactionId);
+    if (naming && derivePGliteTransactionKind(naming, relations.get(naming.transactionId))?.evidenceKind === "own-account-number")
+      relations.set(id, { ...relations.get(id), ownAccountTransfer });
+  }
   const derived = rows.flatMap((row) => {
     if (sourceKindIds.has(row.transactionId)) return [];
     const kind = derivePGliteTransactionKind(row, relations.get(row.transactionId));
@@ -1077,11 +1376,16 @@ async function refreshCurrentEnrichment(
         String(last.rule_lineage) === kind.ruleLineage
       );
     }
+    // The evidence is compared too: a Kind kept on new evidence, such as another
+    // Statement figure or another naming row, records that evidence.
     return !(
       previous &&
       String(previous.value_text) === kind.value &&
       String(previous.route_id) === kind.routeId &&
-      String(previous.rule_lineage) === kind.ruleLineage
+      String(previous.rule_lineage) === kind.ruleLineage &&
+      previous.evidence_kind === kind.evidenceKind &&
+      previous.source_field === kind.sourceField &&
+      previous.source_value_text === kind.sourceValue
     );
   });
 
@@ -1363,11 +1667,15 @@ async function selectCurrentEnrichment(
   affected: readonly Uint8Array[],
   field?: "category",
 ): Promise<void> {
-  const cutoff = context.cutoffSequence;
   const scope = [
     ...(field === undefined ? [] : ["target.field_name = ?"]),
     ...(refreshAll ? [] : [`target.transaction_id IN (${inList(affected)})`]),
   ];
+  const selected = transactionEnrichmentAtSql({
+    cutoffSequence: context.cutoffSequence,
+    ...(field === undefined ? {} : { field }),
+    ...(refreshAll ? {} : { transactionIds: affected }),
+  });
   await writeProjectedRows(transaction, {
     table: "current_transaction_enrichment",
     keys: ["transaction_id", "field_name"],
@@ -1378,58 +1686,8 @@ async function selectCurrentEnrichment(
     stamps: ["projection_commit_id"],
     scope: scope.length === 0 ? "TRUE" : scope.join(" AND "),
     scopeParams: [...(field === undefined ? [] : [field]), ...(refreshAll ? [] : affected)],
-    source: `WITH eligible AS (
-       SELECT assertion.transaction_id, assertion.field_name, assertion.assertion_id,
-              assertion.value_text, assertion.origin, assertion.producer_id,
-              route.producer_version, output.route_id,
-              route.taxonomy_id, route.taxonomy_version,
-              typed.taxonomy_dimension, typed.taxonomy_code,
-              ROW_NUMBER() OVER (
-                PARTITION BY assertion.transaction_id, assertion.field_name
-                ORDER BY CASE WHEN assertion.origin = 'source' THEN 0 ELSE 1 END,
-                         created.commit_sequence DESC,
-                         encode(assertion.assertion_id, 'hex') DESC
-              ) AS rank
-         FROM assertions assertion
-         JOIN canonical_commits created ON created.commit_id = assertion.created_commit_id
-         JOIN enrichment_run_outputs output ON output.assertion_id = assertion.assertion_id
-          AND output.output_state = 'supported'
-         JOIN enrichment_runs run ON run.run_id = output.run_id
-         JOIN automatic_enrichment_authority_routes route ON route.route_id = output.route_id
-         LEFT JOIN enrichment_taxonomy_assertion_values typed
-           ON typed.assertion_id = assertion.assertion_id
-        WHERE assertion.target_kind = 'transaction'
-          ${field === undefined ? "" : "AND assertion.field_name = ?"}
-          AND created.commit_sequence <= ?
-          ${refreshAll ? "" : `AND assertion.transaction_id IN (${inList(affected)})`}
-          AND route.valid_from_commit_sequence <= ?
-          AND (route.valid_to_commit_sequence IS NULL OR ? < route.valid_to_commit_sequence)
-          AND COALESCE((
-            SELECT transition.event_kind
-              FROM assertion_transitions transition
-              JOIN canonical_commits event_commit ON event_commit.commit_id = transition.commit_id
-             WHERE transition.assertion_id = assertion.assertion_id
-               AND event_commit.commit_sequence <= ?
-             ORDER BY event_commit.commit_sequence DESC,
-                      encode(transition.event_id, 'hex') DESC
-             LIMIT 1
-          ), 'observed') NOT IN ('withdrawn', 'superseded')
-      )
-      SELECT transaction_id, field_name, assertion_id, value_text, origin,
-             producer_id, producer_version, route_id, taxonomy_id, taxonomy_version,
-             taxonomy_dimension, COALESCE(taxonomy_code, value_text) AS taxonomy_code,
-             ?::bytea AS projection_commit_id
-        FROM eligible
-       WHERE rank = 1`,
-    sourceParams: [
-      ...(field === undefined ? [] : [field]),
-      cutoff,
-      ...(refreshAll ? [] : affected),
-      cutoff,
-      cutoff,
-      cutoff,
-      context.commitId,
-    ],
+    source: `SELECT selected.*, ?::bytea AS projection_commit_id FROM (${selected.sql}) selected`,
+    sourceParams: [context.commitId, ...selected.params],
   });
 }
 
@@ -1492,15 +1750,14 @@ export async function refreshPGliteCurrentProjectionInTransaction(
   const affectedAccounts = await resolveAffectedAccountIds(transaction, context, affected);
   await refreshCurrentTransactions(transaction, context, affected);
   await refreshCurrentFields(transaction, context, affected);
-  await syncGenerationTransactions(transaction, generationId, affected, context.commitId);
+  await syncGenerationTransactions(transaction, generationId, affected, { id: context.commitId, sequence: context.cutoffSequence });
   await refreshCurrentAccountsAndBalances(transaction, generationId, context, affectedAccounts);
-  const current = await readCurrentTransactions(
-    transaction,
-    context.refreshEnrichmentAll ? undefined : affected,
-  );
+  const refreshEnrichmentAll = context.refreshEnrichmentAll === true ||
+    await ownsNewNameableAccount(transaction, context.cutoffSequence);
+  const current = await readCurrentTransactions(transaction, refreshEnrichmentAll ? undefined : affected);
   const projectionContext = await refreshCurrentEnrichment(
     transaction,
-    { ...context, affectedTransactionIds: affected },
+    { ...context, refreshEnrichmentAll, affectedTransactionIds: affected },
     current,
     affected,
   );
@@ -1512,6 +1769,60 @@ export async function refreshPGliteCurrentProjectionInTransaction(
      ON CONFLICT (generation) DO UPDATE SET commit_id = EXCLUDED.commit_id`,
     [projectionContext.commitId],
   );
+}
+
+/** A Statement figure as a refresh reads it: its amount as a decimal lexeme, its currency and its window. */
+export type StatementFigureWindow = Readonly<{ from: string; dueDate: string; currency: string; amount: string }>;
+
+/**
+ * Re-derives the Kinds of the deposit outflows that the given Statement
+ * figures, added, changed or removed outside a canonical commit, could match or
+ * stop matching: the same amount and currency, dated inside the figure's window
+ * (ADR 0171). Like a Kind rederivation, the refresh is cut off at the latest
+ * commit, and it commits only when a Kind changes.
+ */
+export async function refreshPGliteStatementFigureKinds(
+  transaction: PGliteTransaction,
+  figures: readonly StatementFigureWindow[],
+): Promise<void> {
+  if (figures.length === 0) return;
+  const latest = await first<Row>(
+    transaction,
+    "SELECT commit_id, commit_sequence FROM canonical_commits ORDER BY commit_sequence DESC LIMIT 1",
+  );
+  const projected = await first<Row>(transaction, "SELECT 1 FROM active_projection_generation WHERE singleton_id = 1");
+  if (!latest || !projected) return;
+  const windows = figures.map((figure) => ({ ...figure, amount: decimalAmountKey(figure.amount) }));
+  const span = { from: windows.map((window) => window.from).sort()[0]!, to: windows.map((window) => window.dueDate).sort().at(-1)! };
+  const outflows = await query<Row>(
+    transaction,
+    `SELECT current_row.transaction_id, account.stream, revision.direction, revision.currency,
+            revision.effective_on, revision.amount_coefficient, revision.amount_scale
+       FROM current_transactions current_row
+       JOIN transaction_revisions revision ON revision.revision_id = current_row.revision_id
+       JOIN financial_transactions financial ON financial.transaction_id = current_row.transaction_id
+       JOIN financial_accounts account ON account.account_id = financial.account_id
+      WHERE account.stream IN ('domestic-deposit', 'foreign-currency-deposit')
+        AND revision.direction = 'outflow'
+        AND revision.effective_on BETWEEN ? AND ?`,
+    [span.from, span.to],
+  );
+  const affected = outflows
+    .filter((row) => windows.some((window) => paysFigure({
+      stream: String(row.stream),
+      direction: "outflow",
+      currency: String(row.currency),
+      effectiveOn: String(row.effective_on),
+      amountCoefficient: String(row.amount_coefficient),
+      amountScale: Number(row.amount_scale),
+    }, window)))
+    .map((row) => bytes(row.transaction_id, "Statement figure outflow"));
+  if (affected.length === 0) return;
+  await refreshPGliteCurrentProjectionInTransaction(transaction, {
+    commitId: bytes(latest.commit_id, "Latest commit"),
+    cutoffSequence: Number(latest.commit_sequence),
+    transactionIds: affected,
+  });
 }
 
 export function createPGliteCanonicalProjectionHook(): PGliteCanonicalProjectionHook {

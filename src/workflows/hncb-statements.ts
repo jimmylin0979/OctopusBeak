@@ -45,9 +45,15 @@ import {
 import type { ProviderResponseDeclaration } from "./provider-response.ts";
 import { collectHncbCreditCards, playwrightHncbCardPages } from "./hncb-credit-card.ts";
 import { signIn, type FormPlan } from "./sign-in.ts";
+import {
+  HNCB_CAPTCHA_IMAGE_SELECTOR,
+  HNCB_CAPTCHA_IMAGE_SEMANTIC_ID,
+  HNCB_CAPTCHA_INPUT_SEMANTIC_ID,
+} from "../lib/automation/hncb-captcha.ts";
 import { admitDeposit, stageCanonicalDeposits, type DepositAdmission } from "./canonical-deposit-staging.ts";
+import { isCalendarDay } from "../lib/time/calendar-date.ts";
 
-const BANK_ENTRY_URL =
+export const HNCB_ENTRY_URL =
   "https://netbank.hncb.com.tw/netbank/servlet/TrxDispatcher?trx=com.lb.wibc.trx.Login&state=prompt&Recognition=private";
 
 const hncbInputSchema = z.object({
@@ -133,14 +139,7 @@ function parseDateString(value: string): DateParts {
     month: Number(match[2]),
     day: Number(match[3]),
   };
-  const date = new Date(parts.year, parts.month - 1, parts.day);
-  if (
-    date.getFullYear() !== parts.year ||
-    date.getMonth() !== parts.month - 1 ||
-    date.getDate() !== parts.day
-  ) {
-    throw new Error(`Invalid date: ${value}`);
-  }
+  if (!isCalendarDay(parts.year, parts.month, parts.day)) throw new Error(`Invalid date: ${value}`);
   return parts;
 }
 
@@ -283,7 +282,7 @@ function normalizedPathname(pathname: string): string {
  */
 export function isHncbLoginEntryUrl(url: string): boolean {
   try {
-    const expected = new URL(BANK_ENTRY_URL);
+    const expected = new URL(HNCB_ENTRY_URL);
     const actual = new URL(url);
     return (
       actual.origin === expected.origin &&
@@ -301,7 +300,7 @@ async function fillLoginForm(
 ): Promise<void> {
   const { page } = scope;
   if (!isHncbLoginEntryUrl(page.url()))
-    await scope.withSignal((signal) => page.goto(BANK_ENTRY_URL, { waitUntil: "domcontentloaded", signal }));
+    await scope.withSignal((signal) => page.goto(HNCB_ENTRY_URL, { waitUntil: "domcontentloaded", signal }));
   await scope.withSignal((signal) => page.locator("#USERIDTEXT").fill(credentials.hncb_user_id, { signal }));
   await scope.withSignal((signal) => page.locator("#NICKNAME").fill(credentials.hncb_account, { signal }));
   await scope.withSignal((signal) => page.locator("#password").fill(credentials.hncb_password, { signal }));
@@ -318,7 +317,7 @@ export function hncbCaptchaAssistanceStage(
       {
         id: "captcha-input",
         label: "CAPTCHA input",
-        semanticId: "hncb.login.captcha-input",
+        semanticId: HNCB_CAPTCHA_INPUT_SEMANTIC_ID,
         modes: ["click", "type"],
         locator: page.locator("#TrxCaptchaKey"),
       },
@@ -332,13 +331,14 @@ export function hncbCaptchaAssistanceStage(
     ],
     challengeKind: "text-captcha",
     charset: "digits",
-    ocrPageSegmentationMode: "single-word",
-    solverConfidenceThreshold: 0.8,
+    ocrAttemptPlan: [{ recognizer: "ddddocr" }],
+    solverConfidenceThreshold: 0.5,
+    expectedAnswerLength: 4,
     challengeImageRegion: {
       id: "captcha-image",
       label: "CAPTCHA image",
-      semanticId: "hncb.login.captcha-image",
-      locator: page.locator("#code_Cap"),
+      semanticId: HNCB_CAPTCHA_IMAGE_SEMANTIC_ID,
+      locator: page.locator(HNCB_CAPTCHA_IMAGE_SELECTOR),
     },
     completion: { mode: "inline", targetIds: ["captcha-input"] },
     focus: {

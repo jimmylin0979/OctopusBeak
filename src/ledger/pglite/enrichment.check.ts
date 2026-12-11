@@ -95,14 +95,48 @@ const deposit = (integrationNamespace: string, institutionKey: string, direction
 
 test("a TDCC settlement deposit gets a bank Kind on its own route, read by its maintaining Institution", () => {
   const exchange = derivePGliteTransactionKind(deposit("tdcc", "fubon", "inflow", "行動換匯 · 0123"));
-  assert.deepEqual([exchange?.value, exchange?.routeId], ["transfer.internal", "tdcc/domestic-deposit/kind-enrichment/v4/kind"]);
+  assert.deepEqual([exchange?.value, exchange?.routeId], ["transfer.internal", "tdcc/domestic-deposit/kind-enrichment/v5/kind"]);
   const otherBank = derivePGliteTransactionKind(deposit("tdcc", "bank-007", "outflow", "提款"));
   assert.deepEqual([otherBank?.value, otherBank?.producerId], ["cash.withdrawal", "bank/deposit-kind-enrichment"]);
 });
 
 test("a Cathay passbook label gets its Kind on Cathay's route", () => {
   const kind = derivePGliteTransactionKind(deposit("cathay", "cathay", "outflow", "跨行提款"));
-  assert.deepEqual([kind?.value, kind?.outputState, kind?.routeId], ["cash.withdrawal", "supported", "cathay/domestic-deposit/automatic-enrichment/v1/kind"]);
+  assert.deepEqual([kind?.value, kind?.outputState, kind?.routeId], ["cash.withdrawal", "supported", "cathay/domestic-deposit/automatic-enrichment/v2/kind"]);
+});
+
+test("a matching card statement or loan repayment decides a Cathay deposit's Kind before its passbook label", () => {
+  const row = deposit("cathay", "cathay", "outflow", "網銀轉帳");
+  const statement = derivePGliteTransactionKind(row, { creditCardStatementFigure: { origin: "canonical", revisionId: "00000000-0000-4000-8000-0000000000aa", figure: "total" } });
+  assert.deepEqual(
+    [statement?.value, statement?.evidenceKind, statement?.sourceValue, statement?.routeId],
+    ["payment.credit_card", "credit-card-statement-relation", "00000000-0000-4000-8000-0000000000aa", "cathay/domestic-deposit/automatic-enrichment/v2/kind"],
+  );
+  const minimum = derivePGliteTransactionKind(row, { creditCardStatementFigure: { origin: "canonical", revisionId: "00000000-0000-4000-8000-0000000000aa", figure: "minimum" } });
+  assert.deepEqual(
+    [minimum?.value, minimum?.sourceField, statement?.sourceField],
+    ["payment.credit_card", "canonical_credit_card_statement_revision.minimum", "canonical_credit_card_statement_revision"],
+  );
+  const loan = derivePGliteTransactionKind(row, { activeLoanRepayment: true });
+  assert.deepEqual([loan?.value, loan?.evidenceKind], ["payment.loan", "loan-relation"]);
+});
+
+test("a Cathay deposit no relation names keeps its passbook label's Kind", () => {
+  for (const [direction, description, value, outputState] of [
+    ["outflow", "網銀轉帳", "transfer", "supported"],
+    ["outflow", "跨行提款", "cash.withdrawal", "supported"],
+    ["outflow", "測試商店", "", "unsupported"],
+    ["inflow", "網銀轉帳", "transfer", "supported"],
+  ] as const) {
+    // A loan repayment relation names only an outflow.
+    const relations = direction === "inflow" ? { activeLoanRepayment: true } : {};
+    const kind = derivePGliteTransactionKind(deposit("cathay", "cathay", direction, description), relations);
+    assert.deepEqual(
+      [kind?.value, kind?.outputState, kind?.evidenceKind, kind?.ruleLineage, kind?.routeId],
+      [value, outputState, "bank-rule", "cathay/domestic-deposit/v1/description-taxonomy", "cathay/domestic-deposit/automatic-enrichment/v2/kind"],
+      `${direction} ${description}`,
+    );
+  }
 });
 
 test("interest charged and a bank, card or loan fee derive the interest-and-fees category from the Kind, and no other Kind derives one (ADR 0141)", () => {
