@@ -2,6 +2,8 @@
 
 Status: accepted
 
+> Amended by [ADR 0178](0178-binance-earn-is-a-third-crypto-financial-account.md): Earn is now a third account.
+
 Builds on the MaiCoin Verified source (issue #138), [ADR 0057](0057-verified-source-definition-owns-every-per-source-fact.md) and [ADR 0077](0077-a-verified-product-declares-its-collection-period.md). The read-only-key and wallet facts were learned from the MIT-licensed [all-set-tw](https://github.com/TedLin1993/all-set-tw) `binance` connector, which collects holdings only; no code is copied from it.
 
 Binance becomes a Verified source shaped like MaiCoin: `NONBROWSER`, a read-only API key and secret signed with HMAC-SHA256, Institution `binance`. Unlike MAX, Binance's `myTrades` answers only for one named trading pair, so no request can prove that every trade was collected. **The Binance source therefore declares a [Bounded trade history](../../CONTEXT.md): it collects trades only for the pairs formed by every observed asset and a fixed list of quote assets, and its contract never claims the trade history is complete.**

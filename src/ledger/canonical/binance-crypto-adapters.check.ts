@@ -17,6 +17,7 @@ const SYNTHETIC_BINANCE_INPUT: BinanceInvestmentCaptureBuildInput = {
   wallets: [
     { wallet: "spot", providerDate, balances: [{ asset: "BTC", quantity: amount("15", 2) }, { asset: "SOL", quantity: amount("3") }] },
     { wallet: "funding", providerDate, balances: [{ asset: "USDT", quantity: amount("100") }] },
+    { wallet: "earn", providerDate, balances: [{ asset: "BNB", quantity: amount("25", 1) }] },
   ],
   trades: [{
     symbol: "BTCUSDT", id: "42", baseAsset: "BTC", quoteAsset: "USDT", side: "buy",
@@ -33,13 +34,17 @@ const SYNTHETIC_BINANCE_INPUT: BinanceInvestmentCaptureBuildInput = {
   }]]),
 };
 
-test("spot and funding become two Crypto financial accounts with complete holding snapshots", () => {
-  const [spot, funding] = buildBinanceInvestmentCaptures(SYNTHETIC_BINANCE_INPUT);
+test("spot, funding and earn become three Crypto financial accounts with complete holding snapshots", () => {
+  const [spot, funding, earn] = buildBinanceInvestmentCaptures(SYNTHETIC_BINANCE_INPUT);
   assert.equal(spot!.identity.accountKey, deriveBinanceAccountKey("123456789", "spot"));
   assert.equal(funding!.identity.accountKey, deriveBinanceAccountKey("123456789", "funding"));
-  assert.notEqual(spot!.identity.accountKey, funding!.identity.accountKey);
+  assert.equal(earn!.identity.accountKey, deriveBinanceAccountKey("123456789", "earn"));
+  assert.equal(new Set([spot!, funding!, earn!].map(({ identity }) => identity.accountKey)).size, 3);
   assert.equal(spot!.identity.sourceConnectionKey, funding!.identity.sourceConnectionKey, "one Source connection per Binance UID");
-  for (const capture of [spot!, funding!]) {
+  assert.equal(spot!.identity.sourceConnectionKey, earn!.identity.sourceConnectionKey);
+  assert.deepEqual(earn!.holdings.map(({ securityKey, quantity }) => [securityKey, quantity]), [["binance:BNB", amount("25", 1)]]);
+  assert.deepEqual(earn!.transactions, [], "Earn collects holdings only; no trade or movement is booked on it");
+  for (const capture of [spot!, funding!, earn!]) {
     assert.equal(capture.identity.accountSubtype, "crypto_exchange");
     assert.deepEqual(capture.scope.holdingSnapshot, { sourceField: "http-date", value: "2026-10-31", contractVersion: "binance/investment/canonical-v1" });
     assert.equal(capture.scope.transactionHistory, undefined, "a Bounded trade history never claims a complete range");
