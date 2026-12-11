@@ -354,13 +354,46 @@ function amountDirection(
     return "invalid";
   const hasOutflow = Boolean(outflow) && isNonZeroAmount(outflow);
   const hasInflow = Boolean(inflow) && isNonZeroAmount(inflow);
+  // A 0 in the unused column beside a real amount is how HNCB fills it; only a row
+  // with two real amounts, or none, has no single direction.
   if (hasOutflow === hasInflow) return "invalid";
-  if (
-    (outflow && !isNonZeroAmount(outflow)) ||
-    (inflow && !isNonZeroAmount(inflow))
-  )
-    return "invalid";
   return hasOutflow ? "outflow" : "inflow";
+}
+
+
+
+/**
+ * A line that passes every per-row check admission applies (width, cell types, dates, time,
+ * currency, balance, amount format) and whose amount columns hold only zeros: at least one is
+ * a well-formed 0 or 0.00 and none is a real amount. Such a line moves no money and leaves the
+ * balance as it was, so the workflow may drop it. Anything else, including a malformed amount
+ * such as 00, 0,0 or -0, is not a zero line and is left for admission to refuse.
+ */
+export function isHncbValidZeroAmountRow(values: unknown): boolean {
+  if (
+    !Array.isArray(values) ||
+    values.length !== HNCB_DOMESTIC_DEPOSIT_COLUMN_NAMES.length ||
+    values.some((value: unknown) => typeof value !== "string")
+  )
+    return false;
+  const cells = values as string[];
+  if (
+    !validCalendarDate(cells[0]) ||
+    !validCalendarDate(cells[2]) ||
+    !validSourceTime(cells[1]) ||
+    normalizedCell(cells[3]) !== "TWD" ||
+    !normalizedCell(cells[6]) ||
+    !validBalance(cells[6])
+  )
+    return false;
+  const amounts = [normalizedCell(cells[4]), normalizedCell(cells[5])];
+  return (
+    amounts.some(Boolean) &&
+    amounts.every(
+      (amount) =>
+        amount === "" || (validUnsignedAmount(amount) && !isNonZeroAmount(amount)),
+    )
+  );
 }
 
 
@@ -505,6 +538,8 @@ export function admitHncbDomesticDepositCaptureEvidence(
         if (direction === "invalid") {
           const outflow = normalizedCell(values[4]);
           const inflow = normalizedCell(values[5]);
+          // The workflow drops zero-amount lines before admission, so one that still arrives
+          // here is a malformed row, as is a row with two real amounts.
           if (
             (outflow &&
               validUnsignedAmount(outflow) &&
@@ -924,11 +959,13 @@ function hncbFinancialRecord(
   );
   const outflow = parseHncbFinancialAmount(outflowText);
   const inflow = parseHncbFinancialAmount(inflowText);
-  const outflowPresent = Boolean(outflowText);
-  const inflowPresent = Boolean(inflowText);
-  if ((outflowPresent && inflowPresent) || (!outflow && !inflow))
+  // A valid zero in the unused column is not an amount; it conflicts with nothing.
+  if ((outflow && inflow) || (!outflow && !inflow))
     diagnostics.push("amount-column-conflict");
-  if ((outflowText && !outflow) || (inflowText && !inflow))
+  if (
+    (outflowText && !parseHncbFinancialAmount(outflowText, true)) ||
+    (inflowText && !parseHncbFinancialAmount(inflowText, true))
+  )
     diagnostics.push("amount-invalid");
   const amount = outflow ?? inflow;
   const direction = outflow ? "outflow" : inflow ? "inflow" : null;
