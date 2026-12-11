@@ -585,3 +585,20 @@ export const postCurrentBalanceSnapshot: CurrentStateSnapshotDeclaration<
   matching: postCurrentBalanceCaptureMatching,
   build: buildPostCurrentDepositBalanceCapture,
 };
+
+/**
+ * The snapshot declaration with the balance rows of `excludedAccountNumbers` dropped: accounts the run
+ * deliberately left out have no admitted identity, and every other unmatched row still throws.
+ */
+export function postCurrentBalanceSnapshotWithout(
+  excludedAccountNumbers: readonly string[],
+): typeof postCurrentBalanceSnapshot {
+  if (excludedAccountNumbers.length === 0) return postCurrentBalanceSnapshot;
+  const excluded = new Set(excludedAccountNumbers);
+  return {
+    ...postCurrentBalanceSnapshot,
+    parse: (decoded, response, acquired) =>
+      postCurrentBalanceSnapshot.parse(decoded, response, acquired)
+        .filter((row) => !excluded.has(row.accountNumber)),
+  };
+}

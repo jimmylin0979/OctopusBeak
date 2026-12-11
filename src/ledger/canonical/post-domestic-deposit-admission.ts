@@ -51,6 +51,8 @@ export type PostDomesticDepositCaptureEvidence = {
     httpStatus: number;
     itemShape: "array" | "single" | "absent";
     rows: PostDomesticDepositCaptureRow[];
+    /** The reply listed lines, every one of them zero-amount, so no row is left to record. */
+    zeroAmountLinesOnly?: true;
     terminal: true;
   };
   provenance: {
@@ -135,6 +137,26 @@ function isNonZeroAmount(value: string): boolean {
   return clean !== "" && Number(clean) !== 0;
 }
 
+/** The date, time, amount and balance checks every line gets, over its normalized cells. */
+function postLineCellDiagnostics(cells: readonly string[]): string[] {
+  const diagnostics: string[] = [];
+  if (!validCalendarDate(cells[0]!) || !validCalendarDate(cells[1]!))
+    diagnostics.push("row-date-invalid");
+  if (!validLocalSecond(cells[2]!)) diagnostics.push("row-time-invalid");
+  if (!validAmount(cells[4]!) || !validAmount(cells[5]!))
+    diagnostics.push("row-amount-invalid");
+  if (!cells[6] || !validAmount(cells[6]))
+    diagnostics.push("row-balance-invalid");
+  return diagnostics;
+}
+
+/** A zero-amount line never becomes a capture row, so its cells are checked here, before it is left out. */
+export function isValidPostZeroAmountLine(values: readonly string[]): boolean {
+  const cells = values.map(normalizedCell);
+  // A zero amount is still a number: separators alone are not one.
+  return /\d/u.test(`${cells[4]}${cells[5]}`) && postLineCellDiagnostics(cells).length === 0;
+}
+
 export function admitPostDomesticDepositCaptureEvidence(
   capture: unknown,
 ): PostDomesticDepositAdmission {
@@ -194,7 +216,11 @@ export function admitPostDomesticDepositCaptureEvidence(
   } else {
     if (candidate?.response?.itemShape === "absent" && rows.length !== 0)
       diagnostics.push("response-row-conflict");
-    if (candidate?.response?.itemShape !== "absent" && rows.length === 0)
+    // No rows beside ITEM lines is only coherent when every line was zero-amount.
+    const zeroAmountLinesOnly = candidate?.response?.zeroAmountLinesOnly === true;
+    if (candidate?.response?.itemShape !== "absent" && rows.length === 0 && !zeroAmountLinesOnly)
+      diagnostics.push("response-row-conflict");
+    if (zeroAmountLinesOnly && (candidate?.response?.itemShape === "absent" || rows.length !== 0))
       diagnostics.push("response-row-conflict");
     if (candidate?.response?.itemShape === "absent")
       diagnostics.push("empty-scope-unproven");
@@ -213,11 +239,7 @@ export function admitPostDomesticDepositCaptureEvidence(
         continue;
       }
       const cells = row.values.map(normalizedCell);
-      if (!validCalendarDate(cells[0]!) || !validCalendarDate(cells[1]!))
-        diagnostics.push("row-date-invalid");
-      if (!validLocalSecond(cells[2]!)) diagnostics.push("row-time-invalid");
-      if (!validAmount(cells[4]!) || !validAmount(cells[5]!))
-        diagnostics.push("row-amount-invalid");
+      diagnostics.push(...postLineCellDiagnostics(cells));
       const hasOutflow = isNonZeroAmount(cells[4]!);
       const hasInflow = isNonZeroAmount(cells[5]!);
       if (hasOutflow && hasInflow) diagnostics.push("row-amount-conflict");
@@ -227,8 +249,6 @@ export function admitPostDomesticDepositCaptureEvidence(
         (row.directionFlag === "unknown" && (hasOutflow || hasInflow))
       )
         diagnostics.push("row-direction-conflict");
-      if (!normalizedCell(cells[6]!) || !validAmount(cells[6]!))
-        diagnostics.push("row-balance-invalid");
     }
   }
   if (
@@ -402,11 +422,12 @@ export function admitPostDomesticDepositFinancialCapture(
     diagnostics.push("human-attestation-mismatch");
   if (!isAdmittedPostDomesticDepositCaptureEvidence(input.capture))
     throw new DepositAdmissionRefused(POST_DEPOSIT, [...new Set(diagnostics)]);
+  const zeroAmountLinesOnly = input.capture.response.zeroAmountLinesOnly === true;
   if (
     input.capture.response.httpStatus !== 200 ||
     input.capture.response.terminal !== true ||
     input.capture.response.itemShape === "absent" ||
-    input.capture.response.rows.length === 0
+    (input.capture.response.rows.length === 0 && !zeroAmountLinesOnly)
   )
     diagnostics.push("terminal-completeness-unproven");
   const subjectDigest = canonicalDigest(
@@ -440,7 +461,8 @@ export function admitPostDomesticDepositFinancialCapture(
     if (!result.record) continue;
     records.push(result.record);
   }
-  if (rangeRowCount === 0) diagnostics.push("terminal-completeness-unproven");
+  if (rangeRowCount === 0 && !zeroAmountLinesOnly)
+    diagnostics.push("terminal-completeness-unproven");
   const uniqueDiagnostics = [...new Set(diagnostics)];
   if (uniqueDiagnostics.length > 0)
     throw new DepositAdmissionRefused(POST_DEPOSIT, uniqueDiagnostics);
