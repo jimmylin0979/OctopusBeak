@@ -51,6 +51,8 @@ export type PostDomesticDepositCaptureEvidence = {
     httpStatus: number;
     itemShape: "array" | "single" | "absent";
     rows: PostDomesticDepositCaptureRow[];
+    /** The reply listed lines, every one of them zero-amount, so no row is left to record. */
+    zeroAmountLinesOnly?: true;
     terminal: true;
   };
   provenance: {
@@ -194,7 +196,11 @@ export function admitPostDomesticDepositCaptureEvidence(
   } else {
     if (candidate?.response?.itemShape === "absent" && rows.length !== 0)
       diagnostics.push("response-row-conflict");
-    if (candidate?.response?.itemShape !== "absent" && rows.length === 0)
+    // No rows beside ITEM lines is only coherent when every line was zero-amount.
+    const zeroAmountLinesOnly = candidate?.response?.zeroAmountLinesOnly === true;
+    if (candidate?.response?.itemShape !== "absent" && rows.length === 0 && !zeroAmountLinesOnly)
+      diagnostics.push("response-row-conflict");
+    if (zeroAmountLinesOnly && (candidate?.response?.itemShape === "absent" || rows.length !== 0))
       diagnostics.push("response-row-conflict");
     if (candidate?.response?.itemShape === "absent")
       diagnostics.push("empty-scope-unproven");
@@ -402,11 +408,12 @@ export function admitPostDomesticDepositFinancialCapture(
     diagnostics.push("human-attestation-mismatch");
   if (!isAdmittedPostDomesticDepositCaptureEvidence(input.capture))
     throw new DepositAdmissionRefused(POST_DEPOSIT, [...new Set(diagnostics)]);
+  const zeroAmountLinesOnly = input.capture.response.zeroAmountLinesOnly === true;
   if (
     input.capture.response.httpStatus !== 200 ||
     input.capture.response.terminal !== true ||
     input.capture.response.itemShape === "absent" ||
-    input.capture.response.rows.length === 0
+    (input.capture.response.rows.length === 0 && !zeroAmountLinesOnly)
   )
     diagnostics.push("terminal-completeness-unproven");
   const subjectDigest = canonicalDigest(
@@ -440,7 +447,8 @@ export function admitPostDomesticDepositFinancialCapture(
     if (!result.record) continue;
     records.push(result.record);
   }
-  if (rangeRowCount === 0) diagnostics.push("terminal-completeness-unproven");
+  if (rangeRowCount === 0 && !zeroAmountLinesOnly)
+    diagnostics.push("terminal-completeness-unproven");
   const uniqueDiagnostics = [...new Set(diagnostics)];
   if (uniqueDiagnostics.length > 0)
     throw new DepositAdmissionRefused(POST_DEPOSIT, uniqueDiagnostics);

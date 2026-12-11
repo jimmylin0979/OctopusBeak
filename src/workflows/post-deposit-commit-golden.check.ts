@@ -9,6 +9,10 @@ import { withBoundProducts } from "../lib/automation/product-collection.fixtures
 import { POST_SOURCE } from "../lib/automation/server/sources/post.ts";
 import { runVerifiedEntry } from "../lib/automation/server/verified-entry.ts";
 import { assertDepositCommitGolden, recordDepositCommit } from "./deposit-commit-golden.ts";
+import {
+  PGLITE_CANONICAL_BALANCE_CAPTURE_COMMAND,
+  PGLITE_CANONICAL_DEPOSIT_COMMIT_COMMAND,
+} from "../ledger/pglite/workflow-commands.ts";
 import { postCurrentDepositResponse } from "./post-current-deposit-balances.fixtures.ts";
 import {
   parsePostStatementResponse,
@@ -142,20 +146,20 @@ test("Post current balance rows cover only some admitted accounts", async (t) =>
   await assertDepositCommitGolden("post-partial-current-balances", result.recorded);
 });
 
-test("Post account whose only lines are zero-amount is left out and the other account still commits", async (t) => {
+test("Post account whose only lines are zero-amount commits no transaction and keeps its balance", async (t) => {
   const result = await run(t, [
     statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
     statement(accountB, [
       raw("20260720", "080000", "Synthetic interest", "+", "0.00", "700"),
       raw("20260721", "080000", "Synthetic fee", "-", "0.00", "700"),
     ]),
-  ], [currentBalance(accountA, "5678")]);
+  ], [currentBalance(accountA, "5678"), currentBalance(accountB, "700")]);
   assert.equal(result.error, null);
   assert.equal(result.output?.status, "financial-admitted");
-  await assertDepositCommitGolden("post-zero-amount-only-account-left-out", result.recorded);
+  await assertDepositCommitGolden("post-zero-amount-only-account-no-transactions", result.recorded);
 });
 
-test("Post single zero-amount line object is also left out", async (t) => {
+test("Post single zero-amount line object also commits no transaction", async (t) => {
   const single = statement(accountB, undefined);
   const zero = parsePostStatementResponse({
     payload: [
@@ -172,9 +176,33 @@ test("Post single zero-amount line object is also left out", async (t) => {
   const result = await run(t, [
     statement(accountA, [raw("20260803", "090807", "Synthetic salary", "+", "1,234", "5,678")]),
     zero,
-  ], [currentBalance(accountA, "5678")]);
+  ], [currentBalance(accountA, "5678"), currentBalance(accountB, "700")]);
   assert.equal(result.error, null);
   assert.equal(result.output?.status, "financial-admitted");
+});
+
+type StagedItem = { command: { kind: string; request: { capture: { records?: unknown[] } } } };
+
+function stagedItems(recorded: Record<string, unknown>): StagedItem[] {
+  return (recorded.executions as { items: StagedItem[] }[]).flatMap((execution) => execution.items);
+}
+
+test("Post run where every account has only zero-amount lines succeeds with no transactions and keeps each balance", async (t) => {
+  const result = await run(t, [
+    statement(accountA, [raw("20260720", "080000", "Synthetic interest", "+", "0.00", "700")]),
+    statement(accountB, [raw("20260721", "080000", "Synthetic fee", "-", "0", "300")]),
+  ], [currentBalance(accountA, "700"), currentBalance(accountB, "300")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+  assert.equal(result.output?.counts?.skippedAccountCount, undefined, "no account is left out");
+  const items = stagedItems(result.recorded);
+  assert.deepEqual(items.map((item) => item.command.kind), [
+    PGLITE_CANONICAL_DEPOSIT_COMMIT_COMMAND,
+    PGLITE_CANONICAL_DEPOSIT_COMMIT_COMMAND,
+    PGLITE_CANONICAL_BALANCE_CAPTURE_COMMAND,
+    PGLITE_CANONICAL_BALANCE_CAPTURE_COMMAND,
+  ]);
+  assert.deepEqual(items.slice(0, 2).map((item) => item.command.request.capture.records?.length), [0, 0]);
 });
 
 test("Post account with no statement lines is left out and the other account still commits", async (t) => {
@@ -214,7 +242,7 @@ test("Post run where only the empty account has an overview balance row still co
   assert.equal(result.output?.status, "financial-admitted");
 });
 
-test("Post mixed run: no-lines account and zero-amount-only account are left out, the normal account commits", async (t) => {
+test("Post mixed run: the no-lines account is left out, the zero-amount-only and normal accounts commit", async (t) => {
   const result = await run(t, [
     statement(accountA, undefined),
     statement(accountB, [
@@ -225,16 +253,18 @@ test("Post mixed run: no-lines account and zero-amount-only account are left out
   ], [currentBalance(accountA, "0"), currentBalance(accountB, "700"), currentBalance(accountC, "5678")]);
   assert.equal(result.error, null);
   assert.equal(result.output?.status, "financial-admitted");
-  assert.equal(result.output?.counts?.skippedAccountCount, 2);
-  await assertDepositCommitGolden("post-mixed-no-lines-and-zero-amount-left-out", result.recorded);
+  assert.equal(result.output?.counts?.skippedAccountCount, 1);
+  await assertDepositCommitGolden("post-mixed-no-lines-and-zero-amount", result.recorded);
 });
 
-test("Post run where every account is left out, mixed kinds, fails and names them", async (t) => {
+test("Post run of a no-lines account and a zero-amount-only account completes", async (t) => {
   const result = await run(t, [
     statement(accountA, undefined),
     statement(accountB, [raw("20260720", "080000", "Synthetic interest", "+", "0.00", "700")]),
-  ], []);
-  assert.match(result.error ?? "", /no statement lines.*0001, 0002/su);
+  ], [currentBalance(accountB, "700")]);
+  assert.equal(result.error, null);
+  assert.equal(result.output?.status, "financial-admitted");
+  assert.equal(result.output?.counts?.skippedAccountCount, 1);
 });
 
 test("Post run where every account has no statement lines fails and names them", async (t) => {

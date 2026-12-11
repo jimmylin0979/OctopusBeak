@@ -580,6 +580,7 @@ export function buildPostDomesticDepositCapture(
         values: [...row.values],
         directionFlag: row.directionFlag,
       })),
+      ...(statement.zeroAmountLinesOnly ? { zeroAmountLinesOnly: true as const } : {}),
       terminal: true,
     },
     provenance: {
@@ -610,12 +611,11 @@ export async function stagePostDeposit(
     throw new Error("No Post accounts reached a terminal source result.");
   // A reply without any ITEM carries no proof that the account is empty, and admission refuses it as an
   // unproven empty scope. Refusing the whole run for it would also lose every account that did return lines,
-  // so such an account is left out on its own and named in the event, never committed as empty.
-  // An account whose lines were all zero-amount has nothing to record either. Its lines were present, so it
-  // is not an unproven empty scope, but admission would still refuse it as a row conflict, so it is left out
-  // the same way. Both kinds must also drop their overview balance row, or that row fails the sync.
-  const isLeftOut = (statement: PostQueriedStatement) =>
-    statement.itemShape === "absent" || statement.zeroAmountLinesOnly === true;
+  // so such an account is left out on its own and named in the event, never committed as empty. It must also
+  // drop its overview balance row, or that row fails the sync.
+  // An account whose lines were all zero-amount is different: its lines were present, so it is admitted with
+  // no transactions, which gives its current balance an account to attach to.
+  const isLeftOut = (statement: PostQueriedStatement) => statement.itemShape === "absent";
   const statements = snapshot.statements.filter((statement) => !isLeftOut(statement));
   const leftOut = snapshot.statements.filter(isLeftOut);
   for (const index of leftOut.keys()) {
