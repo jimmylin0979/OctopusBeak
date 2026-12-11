@@ -2091,8 +2091,8 @@ function requiredYuantaSelectedMonthPeriod(value: unknown): string {
     throw new Error("Yuanta selected provider month label is required.");
   try {
     return normalizeYuantaSummaryPeriod(value);
-  } catch {
-    throw new Error("Yuanta selected provider month label is invalid.");
+  } catch (cause) {
+    throw new Error("Yuanta selected provider month label is invalid.", { cause });
   }
 }
 

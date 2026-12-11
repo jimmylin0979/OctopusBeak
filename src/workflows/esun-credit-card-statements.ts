@@ -689,8 +689,8 @@ async function queryStatements(
       let parsed: ReturnType<typeof rowsFromTimelineResponse>;
       try {
         parsed = rowsFromTimelineResponse(raw);
-      } catch {
-        throw new Error("E.SUN timeline source is malformed or incomplete.");
+      } catch (cause) {
+        throw new Error("E.SUN timeline source is malformed or incomplete.", { cause });
       }
       if (parsed.cursor <= lastCursor || parsed.cursor > 4)
         throw new Error("E.SUN timeline cursor is invalid or out of order.");
@@ -991,8 +991,8 @@ async function readIssuerStatementSummaries(
       summaries.push(await validate(() => {
         try {
           return issuerSummaryFromBillResponse(raw);
-        } catch {
-          throw new Error("E.SUN bill summary source is malformed or incomplete.");
+        } catch (cause) {
+          throw new Error("E.SUN bill summary source is malformed or incomplete.", { cause });
         }
       }));
     }
@@ -1159,8 +1159,8 @@ export async function stageEsunCreditCard(
   const settledPeriods = await product.validate(() => {
     try {
       return buildEsunSettledPeriodsFromIssuerSummaries(issuerSummaries);
-    } catch {
-      throw new Error("E.SUN bill summary source failed validation.");
+    } catch (cause) {
+      throw new Error("E.SUN bill summary source failed validation.", { cause });
     }
   });
   const rowsWithIssuerPeriods = attachEsunIssuerStatementPeriods(rows, settledPeriods);
