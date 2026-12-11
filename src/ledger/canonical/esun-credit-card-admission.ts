@@ -308,6 +308,26 @@ function exactAmount(
   return { coefficient, scale: fraction.length };
 }
 
+/**
+ * A statement's 本期應繳總金額. It is negative when the cycle's payments and
+ * refunds exceeded its charges, which E.SUN reports as a credit balance.
+ */
+function statementBalance(
+  input: string | EsunCreditCardExactAmount,
+): EsunCreditCardExactAmount {
+  if (typeof input === "object" && input !== null) {
+    if (!/^-?(?:0|[1-9]\d*)$/u.test(input.coefficient) || input.coefficient === "-0")
+      fail("Statement balance must be an exact amount.");
+    const magnitude = exactAmount(
+      { coefficient: input.coefficient.replace(/^-/u, ""), scale: input.scale },
+      "Statement balance",
+    );
+    return { ...magnitude, coefficient: input.coefficient };
+  }
+  const { sign, amount } = signedAmount(input, "Statement balance");
+  return sign === "negative" ? { ...amount, coefficient: `-${amount.coefficient}` } : amount;
+}
+
 function signedAmount(value: string, label: string): {
   sign: "positive" | "negative" | "zero";
   amount: EsunCreditCardExactAmount;
@@ -730,7 +750,7 @@ function validateStatement(
     issueDate,
     dueDate,
     currency: currency(statement.currency, "Statement currency"),
-    balance: exactAmount(statement.balance, "Statement balance"),
+    balance: statementBalance(statement.balance),
     minimumPayment: exactAmount(
       statement.minimumPayment,
       "Statement minimum payment",
@@ -1089,7 +1109,7 @@ function buildSettledStatements(
         period.issueDate,
         period.dueDate,
         period.currency ?? "TWD",
-        exactAmount(period.balance, "Statement balance"),
+        statementBalance(period.balance),
         period.minimumPayment == null
           ? null
           : exactAmount(period.minimumPayment, "Statement minimum payment"),
