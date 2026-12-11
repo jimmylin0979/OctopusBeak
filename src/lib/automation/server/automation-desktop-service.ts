@@ -17,6 +17,7 @@ import {
   automationRuntimeFatalDetails,
 } from "../runtime-invariants.ts";
 import { isValidExternalPrerequisiteMetadata } from "../external-prerequisite.ts";
+import { withAttachedStatementTypes } from "../../preview-sources/attached-products.ts";
 import { isStatementSelectionGroup, selectStatementTypes } from "../statement-selection.ts";
 import type { AutomationRuntime, AutomationStartResult } from "./automation-runtime.ts";
 import {
@@ -229,7 +230,7 @@ export function automationSaveCredentials(
   const nextSettings = { ...settings.read(), ...split.settings };
   for (const group of AUTOMATION_CREDENTIAL_GROUPS) {
     if (!isStatementSelectionGroup(group)) continue;
-    const selection = selectStatementTypes(group, nextSettings, "strict");
+    const selection = selectStatementTypes(withAttachedStatementTypes(group), nextSettings, "strict");
     if (Object.hasOwn(split.settings, group.statementSelectionKey)) {
       nextSettings[group.statementSelectionKey] =
         selection.selectedIds.join(",");

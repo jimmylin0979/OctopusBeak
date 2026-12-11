@@ -41,6 +41,25 @@ export function attachedPreviewSource(groupId: string): AttachedPreviewSource | 
 /** A Statement Selection entry for an attached product: offered, unselected by default, marked preview. */
 export const attachedStatementType = (product: PreviewProduct): StatementTypeCapability => ({ id: product, preview: true });
 
+/**
+ * A verified group with every attached preview product added to its statement
+ * types: the set a stored Statement Selection is validated against, however
+ * the preview toggle currently stands. Saving, starting a run and collecting
+ * all read it, so a selection that can be saved can be run.
+ */
+export function withAttachedStatementTypes<G extends { id: string; statementTypes?: readonly StatementTypeCapability[] }>(group: G): G {
+  const attached = attachedPreviewSource(group.id);
+  if (!attached) return group;
+  const base = group.statementTypes ?? [];
+  return {
+    ...group,
+    statementTypes: [
+      ...base,
+      ...attached.products.filter((product) => !base.some((type) => type.id === product)).map(attachedStatementType),
+    ],
+  };
+}
+
 export type AttachedPreviewCollectionOptions = Readonly<{
   context: Pick<WorkflowContext, "previewWrite" | "signal" | "event" | "now" | "text">;
   source: AttachedPreviewSource;

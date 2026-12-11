@@ -7,7 +7,7 @@ import {
   createPgliteOperationalProvider,
 } from "../../../ledger/pglite/operational.ts";
 import { PGliteStore } from "../../../ledger/pglite/transaction.ts";
-import { loadAutomationDesktopModel } from "./automation-desktop-model.ts";
+import { assertAutomationTaskCanStartInModel, loadAutomationDesktopModel } from "./automation-desktop-model.ts";
 import {
   automationRunHistory,
   automationSaveCredentials,
@@ -178,6 +178,52 @@ test("Fubon statement subset round-trips through settings and desktop model", as
     );
   } finally {
     await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("saving credentials keeps an attached preview product in a verified source's statement selection", async () => {
+  const root = await mkdtemp(join(tmpdir(), "automation-attached-selection-"));
+  const credentials = credentialStoreForCheck(join(root, "credentials.json"));
+  const settings = settingsStoreForCheck(join(root, "settings.json"));
+  try {
+    const saved = automationSaveCredentials(credentials, settings, {
+      LIBRETTO_CLOUD_ESUN_ENABLED: "true",
+      LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES: "credit_card,deposit",
+    });
+    assert.equal(saved.saved, true);
+    assert.equal(settings.read().LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES, "credit_card,deposit");
+    // A stored deposit selection must not block saving an unrelated credential.
+    assert.equal(
+      automationSaveCredentials(credentials, settings, { LIBRETTO_CLOUD_ESUN_PASSWORD: "changed" }).saved,
+      true,
+    );
+    assert.equal(settings.read().LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES, "credit_card,deposit");
+    assert.throws(
+      () => automationSaveCredentials(credentials, settings, { LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES: "credit_card,bogus" }),
+      /Unknown ESun statement type: bogus/u,
+    );
+
+    // Starting a sync with the stored deposit selection must not reject it either.
+    const store = new PGliteStore(await createTestPGlite("operational"));
+    try {
+      credentials.write({
+        LIBRETTO_CLOUD_ESUN_USER_ID: "a",
+        LIBRETTO_CLOUD_ESUN_ACCOUNT: "b",
+        LIBRETTO_CLOUD_ESUN_PASSWORD: "c",
+      });
+      const provider = createPgliteOperationalProvider(store);
+      const model = await loadAutomationDesktopModel(provider, idleRuns(), credentials, settings.read());
+      assert.doesNotThrow(() => assertAutomationTaskCanStartInModel("esun-credit-card-statements", model, settings));
+      settings.write({ ...settings.read(), LIBRETTO_CLOUD_ESUN_STATEMENT_TYPES: "credit_card,bogus" });
+      assert.throws(
+        () => assertAutomationTaskCanStartInModel("esun-credit-card-statements", model, settings),
+        /Unknown ESun statement type: bogus/u,
+      );
+    } finally {
+      await store.close();
+    }
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
