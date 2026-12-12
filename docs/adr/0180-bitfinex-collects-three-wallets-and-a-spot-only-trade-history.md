@@ -39,7 +39,7 @@ Bitfinex sends JSON numbers. The source reads each amount's original text throug
 
 ## Cash flow
 
-The three accounts are investment accounts, so their rows stay out of Cash flow and Spending ([ADR 0138](0138-investment-and-loan-accounts-decide-their-own-cash-flow.md)). A Bitfinex withdrawal is a `corporate_action_out` from a source other than MaiCoin, so it can show that a MAX deposit is the person's own transfer ([ADR 0146](0146-max-rewards-and-outside-crypto-deposits-count-as-income.md)). The `USDT` rename is what lets a USDT withdrawal match. A test covers this.
+The three accounts are investment accounts, so their rows stay out of Cash flow and Spending ([ADR 0138](0138-investment-and-loan-accounts-decide-their-own-cash-flow.md)). A Bitfinex withdrawal is a `corporate_action_out` from a source other than MaiCoin, so it can show that a MAX deposit is the person's own transfer ([ADR 0146](0146-max-rewards-and-outside-crypto-deposits-count-as-income.md)). The `USDT` rename is what lets a USDT withdrawal match. A transfer between wallets never left the exchange, so its outgoing row is not offered for the match: a Bitfinex outflow is left out when another Bitfinex wallet received the same quantity of the coin on the same day. A withdrawal that happens to equal such a receipt is left out too, and the MAX deposit then counts as income. Tests cover both.
 
 ## Negative margin balances
 

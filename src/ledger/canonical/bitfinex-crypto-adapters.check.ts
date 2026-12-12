@@ -38,11 +38,12 @@ test("only the margin wallet may admit a negative holding", () => {
   negativeCost.holdings[0]!.cost = { ...amount("-1"), currency: "TWD" };
   assert.throws(() => admitCanonicalInvestmentCapture(negativeCost), /non-negative/);
   const [exchange] = buildBitfinexInvestmentCaptures(bitfinexInput());
-  for (const field of ["quantity", "cashEffect"] as const) {
-    const negative = structuredClone(exchange!);
-    negative.transactions[0]![field] = { ...negative.transactions[0]![field], coefficient: "-1" };
-    assert.throws(() => admitCanonicalInvestmentCapture(negative), /non-negative/, field);
-  }
+  const negativeQuantity = structuredClone(exchange!);
+  negativeQuantity.transactions[0]!.quantity = amount("-1");
+  assert.throws(() => admitCanonicalInvestmentCapture(negativeQuantity), /non-negative/);
+  const negativeCash = structuredClone(exchange!);
+  negativeCash.transactions[0]!.cashEffect = { ...amount("-1"), currency: "USDT" };
+  assert.throws(() => admitCanonicalInvestmentCapture(negativeCash), /non-negative/);
   // Another source's capture cannot use the margin wallet's account key to widen the rule.
   assert.throws(() => admitCanonicalInvestmentCapture({ ...margin!, sourceId: "binance" }), /non-negative|contract/);
 });
