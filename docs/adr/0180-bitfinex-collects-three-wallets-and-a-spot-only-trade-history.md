@@ -16,6 +16,10 @@ Bitfinex becomes a Verified source shaped like Binance: `NONBROWSER`, an API key
 
 The sync asks `/v2/auth/r/permissions` first. It fails when the key can write `withdraw`, `ui_withdraw`, `wallets`, `orders`, `positions` or `funding`, and tells the person to create a read-only key. It also fails when a read permission it needs is missing. The setup steps say to enable read permissions only.
 
+## Account names
+
+Each account is named after its wallet: Exchange, Margin or Funding (現貨, 保證金, 放貸). The wallet is read from the stored data, by deriving the account key of each wallet from the stored connection key and comparing it with the account's, so no schema changes and accounts already synced are renamed too. A second connection's same wallet also carries an ordinal. Other sources keep their names.
+
 ## Balances
 
 - `/v2/auth/r/wallets` gives the total balance of every currency in every wallet. The available balance and unsettled interest are not added. It is a complete Holding snapshot, dated by the response's HTTP `Date`.

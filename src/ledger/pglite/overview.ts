@@ -1,6 +1,7 @@
 import type { PGliteStore } from "./transaction.ts";
 import { readKnowledgePoint } from "./knowledge-point.ts";
 import { buildAccountDisplayMap } from "../../lib/shared-ledger/account-display.ts";
+import { bitfinexWalletOf } from "../canonical/bitfinex-holding-sign.ts";
 import { investmentTransactionDirection } from "../canonical/investment-financial-admission.ts";
 import { accountProduct, intermediarySource, type InstitutionKey, type InstitutionProduct } from "../../lib/institutions/institutions.ts";
 import { readPGliteDirectSourceCoverage } from "./direct-source-precedence.ts";
@@ -566,6 +567,9 @@ function mapProjection(
     accountType: account.account_type,
     currency: account.currency,
     investmentSubtype: account.investment_subtype,
+    ...(account.integration_namespace === "bitfinex"
+      ? { bitfinexWallet: bitfinexWalletOf(account.source_connection_key, account.source_account_key) }
+      : {}),
   })));
   const sourceGaps: CanonicalOverviewSourceGap[] = [];
   const positions: CanonicalOverviewPosition[] = [];

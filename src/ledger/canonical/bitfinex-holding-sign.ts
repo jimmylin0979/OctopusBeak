@@ -7,6 +7,11 @@ export function deriveBitfinexAccountKey(sourceConnectionKey: string, wallet: Bi
   return `sha256:${createHash("sha256").update(["bitfinex-investment-account-v1", sourceConnectionKey, wallet].join("\u0000")).digest("base64url")}`;
 }
 
+/** The wallet whose account key this is, proved by deriving each one. */
+export function bitfinexWalletOf(sourceConnectionKey: string, accountKey: string): BitfinexWallet | undefined {
+  return BITFINEX_WALLETS.find((wallet) => deriveBitfinexAccountKey(sourceConnectionKey, wallet) === accountKey);
+}
+
 /**
  * ADR 0180: borrowed currency is the one negative holding, and only the
  * Bitfinex margin wallet has it. The wallet is proved by deriving its account

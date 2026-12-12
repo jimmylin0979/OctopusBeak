@@ -18,6 +18,8 @@ import { createPGliteCanonicalOverviewQuery } from "./overview.ts";
 import { readAssetsPage } from "./financial-pages.ts";
 import { NO_PREVIEW_VISIBILITY } from "./preview-financial-data.ts";
 import { readAssetsSummary } from "../../lib/assets/assets-summary.ts";
+import { translations as dictionaries } from "../../lib/i18n/i18n.ts";
+import { accountShortLabel, localizeAccount } from "../../lib/shared-accounts/localize-account.ts";
 import { createPgliteOperationalProvider } from "./operational.ts";
 import { PGliteStore } from "./transaction.ts";
 import { createPGliteFinancialPageActions } from "./spending-command.ts";
@@ -117,6 +119,11 @@ test("Bitfinex workflow commits three wallets and their history through the cano
 
     // The renderer's page, carried over the RPC contract, and the Assets page's figures.
     const page = await child.financial.request("financial.overview.current", []);
+    const named = (locale: "en" | "zh-TW") => page.accounts
+      .map((account) => [localizeAccount(account, dictionaries[locale]).label, accountShortLabel(account, dictionaries[locale])])
+      .sort();
+    assert.deepEqual(named("en"), [["Bitfinex · Exchange", "Exchange"], ["Bitfinex · Funding", "Funding"], ["Bitfinex · Margin", "Margin"]]);
+    assert.deepEqual(named("zh-TW"), [["Bitfinex · 保證金", "保證金"], ["Bitfinex · 放貸", "放貸"], ["Bitfinex · 現貨", "現貨"]]);
     const negative = page.accounts.filter((account) => account.amountLines.some(({ value }) => value < 0));
     assert.deepEqual(negative.map(({ amountLines }) => amountLines.map(({ currency, value }) => [currency, value])), [[["TWD", -1600]]],
       "the borrowed margin account shows its own signed TWD total");
