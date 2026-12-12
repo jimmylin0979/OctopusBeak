@@ -47,8 +47,8 @@ const FRAMESET = `<html><body><script>
 
 // The card member system's host is synthetic: the driver accepts card paths from any First Bank host.
 const CARD_ORIGIN = "https://card.firstbank.com.tw";
-type CardMode = "cards" | "detail-paths" | "no-bill-dates" | "detail-no-bill-dates" | "member-logout" | "no-card-notice" | "no-card-dialog";
-type StopMode = Exclude<CardMode, "cards" | "detail-paths">;
+type CardMode = "cards" | "detail-paths" | "no-bill-dates" | "detail-no-bill-dates" | "no-card-dates" | "detail-no-card-dates" | "slow-bill" | "slow-bill-after-error" | "member-logout" | "no-card-notice" | "no-card-dialog";
+type StopMode = Exclude<CardMode, "cards" | "detail-paths" | "slow-bill" | "slow-bill-after-error">;
 
 const cardHomePage = (mode: CardMode) => mode === "no-card-notice"
   ? '<html><body><div id="tFunc">首頁</div><div id="alertMsgContent">您目前沒有本行信用卡</div></body></html>'
@@ -67,7 +67,27 @@ const cardQueryPaths = (...paths: readonly string[]) => `<html><body><script>(as
   for (const path of ${JSON.stringify(paths)}) await fetch(path, { method: "POST" });
 })();</script></body></html>`;
 
-const cms = (code: string, content: unknown) => JSON.stringify({ HEAD: { MSGID: `CMSQRY${code}`, RETURNCODE: "0000" }, CONTENT: content });
+const cms = (code: string, content: unknown, head: Record<string, string> = {}) =>
+  JSON.stringify({ HEAD: { MSGID: `CMSQRY${code}`, RETURNCODE: "0000", ...head }, CONTENT: content });
+
+// A statement can arrive well after the five seconds that follow an empty or no-card bill-date answer.
+const SLOW_BILL_MS = 7_000;
+
+/** The bill-date queries 帳單查詢 sends in the modes that answer without a statement or with a late one. */
+const BILL_QUERY_PATHS: Partial<Record<CardMode, readonly string[]>> = {
+  "detail-no-bill-dates": ["/cmsweb/Other/sendCMSQRY9999", "/cmsweb/Detail/sendCMSQRY9999"],
+  "no-card-dates": ["/cmsweb/Common/sendCMSQRY9999"],
+  "detail-no-card-dates": ["/cmsweb/Detail/sendCMSQRY9999"],
+  "slow-bill": ["/cmsweb/Detail/sendCMSQRY9999", "/cmsweb/Detail/sendCMSQRY0014"],
+  "slow-bill-after-error": ["/cmsweb/Common/sendCMSQRY9999", "/cmsweb/Detail/sendCMSQRY0014"],
+};
+
+function billDates(mode: CardMode): string {
+  if (mode === "no-card-dates" || mode === "detail-no-card-dates") return cms("9999", undefined, { REFRETURNDESC: "查無卡人" });
+  if (mode === "slow-bill-after-error") return cms("9999", { ResultCount: "0", Result: "" }, { RETURNCODE: "9001" });
+  const empty = mode === "no-bill-dates" || mode === "detail-no-bill-dates" || mode === "detail-paths";
+  return cms("9999", empty ? { ResultCount: "0", Result: "" } : { ResultCount: "1", Result: "2026/09/07" });
+}
 
 const OVERVIEW_PAGE = `<html><body><div id="btnOpen"><a href="#" onclick="load(); return false;">存款</a></div><div id="out"></div>
   <script>function load() { fetch("/NetBank/ajax/acntReview1.html", { method: "POST" }).then((r) => r.text()).then((t) => { document.getElementById("out").innerHTML = t; }); }</script>
@@ -98,7 +118,7 @@ async function withFixture<T>(answer: LoginAnswer, run: (context: PreviewWorkflo
       switch (pathname) {
         case "/cmsweb/Detail/BillingQuery":
           return route.fulfill(html(cards === "member-logout" ? '<script>location.href = "/cmsweb/Home/Logout";</script>'
-            : cards === "detail-no-bill-dates" ? cardQueryPaths("/cmsweb/Other/sendCMSQRY9999", "/cmsweb/Detail/sendCMSQRY9999")
+            : BILL_QUERY_PATHS[cards] ? cardQueryPaths(...BILL_QUERY_PATHS[cards])
             : cardQueryPage("9999", ...(cards === "no-bill-dates" || cards === "detail-paths" ? [] : ["0014"]))));
         case "/cmsweb/Detail/Payment":
           return route.fulfill(html(cards === "detail-paths"
@@ -106,9 +126,12 @@ async function withFixture<T>(answer: LoginAnswer, run: (context: PreviewWorkflo
             : cardQueryPage("0006", "0006")));
         case "/cmsweb/Detail/Unbilled": return route.fulfill(html(cards === "detail-paths" ? cardQueryPaths("/cmsweb/Detail/sendCMSQRY0008") : cardQueryPage("0008")));
         case "/cmsweb/Home/Logout": return route.fulfill(html("<html><body>您已登出信用卡會員服務系統</body></html>"));
-        case "/cmsweb/Common/sendCMSQRY9999": return route.fulfill(json(cms("9999", cards === "no-bill-dates" || cards === "detail-paths" ? { ResultCount: "0", Result: "" } : { ResultCount: "1", Result: "2026/09/07" })));
+        case "/cmsweb/Common/sendCMSQRY9999":
         case "/cmsweb/Detail/sendCMSQRY9999":
-        case "/cmsweb/Other/sendCMSQRY9999": return route.fulfill(json(cms("9999", { ResultCount: "0", Result: "" })));
+        case "/cmsweb/Other/sendCMSQRY9999": return route.fulfill(json(billDates(cards)));
+        case "/cmsweb/Detail/sendCMSQRY0014":
+          await new Promise((resolve) => setTimeout(resolve, SLOW_BILL_MS));
+          return route.fulfill(json(cms("0014", { BillRecords: [] })));
         case "/cmsweb/Common/sendCMSQRY0014": return route.fulfill(json(cms("0014", { BillRecords: [] })));
         case "/cmsweb/Common/sendCMSQRY0006": return route.fulfill(json(cms("0006", { Records: [] })));
         case "/cmsweb/Common/sendCMSQRY0008": return route.fulfill(json(cms("0008", { Records: [] })));
@@ -207,6 +230,8 @@ test("the card pages stop at an empty bill-date list, the card member logout, or
   const cases: Record<StopMode, readonly [readonly string[], string | null]> = {
     "no-bill-dates": [["/cmsweb/Common/sendCMSQRY9999", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0008"], null],
     "detail-no-bill-dates": [["/cmsweb/Detail/sendCMSQRY9999", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0008"], null],
+    "no-card-dates": [["/cmsweb/Common/sendCMSQRY9999", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0008"], null],
+    "detail-no-card-dates": [["/cmsweb/Detail/sendCMSQRY9999", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0008"], null],
     "member-logout": [["/cmsweb/Home/Logout"], null],
     "no-card-notice": [[], "您目前沒有本行信用卡"],
     "no-card-dialog": [[], "您目前沒有本行信用卡"],
@@ -220,7 +245,7 @@ test("the card pages stop at an empty bill-date list, the card member logout, or
       });
       assert.deepEqual(cards.captures.map((capture) => capture.endpoint), endpoints, mode);
       assert.equal(cards.notice, notice, mode);
-      if (!mode.endsWith("no-bill-dates"))
+      if (!mode.endsWith("-dates"))
         assert.ok(!site.requests.some((request) => /Detail\/(?:Payment|Unbilled)/u.test(request)), `${mode} opens no further card function`);
     }, mode);
   }
@@ -238,4 +263,20 @@ test("card query responses are captured from the /cmsweb/Common/ and /cmsweb/Det
     ], "the Detail responses are the card functions' answers, and a query from another directory is not captured");
     assert.equal(cards.notice, null);
   }, "detail-paths");
+});
+
+test("a bill-date list that names a statement, or an error answer, keeps waiting for a late CMSQRY0014", async () => {
+  const cases = { "slow-bill": "/cmsweb/Detail/sendCMSQRY9999", "slow-bill-after-error": "/cmsweb/Common/sendCMSQRY9999" } as const;
+  for (const [mode, dates] of Object.entries(cases) as [keyof typeof cases, string][]) {
+    await withFixture("ok", async (context) => {
+      const cards = await playwrightFirstbankPage(context, FIRSTBANK_LOGIN_URL, async (page) => {
+        await page.captchaImage();
+        await page.signIn(credentials);
+        return page.cardPages();
+      });
+      assert.deepEqual(cards.captures.map((capture) => capture.endpoint), [
+        dates, "/cmsweb/Detail/sendCMSQRY0014", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0006", "/cmsweb/Common/sendCMSQRY0008",
+      ], mode);
+    }, mode);
+  }
 });
