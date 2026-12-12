@@ -1,0 +1,81 @@
+# Bitfinex collects three wallets and a spot-only trade history
+
+Status: accepted, except the negative margin balance decision, which is pending
+
+Builds on the Binance source ([ADR 0084](0084-binance-declares-a-bounded-trade-history.md)), [ADR 0057](0057-verified-source-definition-owns-every-per-source-fact.md) and [ADR 0077](0077-a-verified-product-declares-its-collection-period.md). Request and response facts come from the Bitfinex documentation and public API. The signature scheme comes from Bitfinex's own Node client. Anything only a real account can show is listed under [Live verification](#live-verification).
+
+Bitfinex becomes a Verified source shaped like Binance: `NONBROWSER`, an API key and secret, Institution `bitfinex`. The exchange, margin and funding wallets are three Crypto financial accounts, because Bitfinex keeps a separate balance and ledger for each. Unrealized position profit and loss, margin and derivative trades, and funding interest records are out of scope. Interest still shows in the balances.
+
+## Identity and requests
+
+- The connection key comes from the account ID in `/v2/auth/r/info/user`, and each account key adds the wallet. The same response carries the email and username. The source keeps only the ID and never stores or logs the rest.
+- Requests are signed with HMAC-SHA384 over `/api/v2`, the path, the nonce and the body. The nonce is a microsecond timestamp that always increases, requests run one at a time, and a retry takes a new nonce. The setup steps ask for a key used by this app only, because a shared key makes nonces collide.
+- Requests are spaced to stay under each endpoint's limit. After a rate-limit answer the source waits at least 60 seconds, because Bitfinex blocks the address for that long.
+
+## Read-only key
+
+The sync asks `/v2/auth/r/permissions` first. It fails when the key can write `withdraw`, `wallets`, `orders` or `funding`, and tells the person to create a read-only key. It also fails when a read permission it needs is missing. The setup steps say to enable read permissions only.
+
+## Balances
+
+- `/v2/auth/r/wallets` gives the total balance of every currency in every wallet. The available balance and unsettled interest are not added. It is a complete Holding snapshot, dated by the response's HTTP `Date`.
+- **Currency codes.** Only `UST` is renamed, to `USDT`, and the source keeps the provider's code as evidence. Every other code stays as sent. Bitfinex's own symbol map is not applied, because it also maps test and derivative codes to `USDt`. Two provider codes that become one code in one wallet fail the sync.
+- **Valuation.** A coin is priced in UST from Bitfinex's tickers (direct, inverse, or through BTC), or through its USD market. A fiat balance converts to USD, then to UST. UST converts to TWD with MAX's public `usdttwd`. A market counts only when its ticker reports trading volume. With no such path the holding stays unvalued in its own units. TWD needs no price. `/v2/calc/fx` is not used, because no documentation page for it was found.
+
+## History
+
+The source looks back two years.
+
+- **Spot trades** come from `/v2/auth/r/trades/hist`. A fill is a spot buy or sell only when its order type starts with `EXCHANGE ` and its symbol is not a derivative (`F0`). A fill with a known type without that prefix (`MARKET`, `LIMIT`, `STOP`, `STOP LIMIT`, `TRAILING STOP`, `FOK`, `IOC`) is left out and counted, and the run reports the count. A missing or unknown order type fails the sync with `source-validation-failed`. Reading a missing prefix as margin is an inference to be verified. Fees are not booked, as for Binance.
+- **Deposits, withdrawals and transfers** come from `/v2/auth/r/ledgers/hist`, because a ledger row names its wallet and `/v2/auth/r/movements/hist` does not. Category 101 is a deposit, 104 a withdrawal, 105 the reversal of a cancelled withdrawal, and 51 a transfer. Each row is one movement in its wallet, keyed by its ledger ID. The two sides of a transfer are not paired. A row without a wallet, or with an unknown one, fails the sync. So does an amount whose sign contradicts its category. `movements` is not called, because no key was found that joins it to a ledger row.
+- **Pages** are read newest first and de-duplicated by ID. A full page that shares one millisecond fails the sync rather than drop rows.
+- **No complete history is claimed.** Like Binance, the capture declares no `transactionHistory`, because margin fills and interest are left out on purpose.
+
+Trade IDs and ledger IDs keep a repeated sync from storing a record twice.
+
+## Exact numbers
+
+Bitfinex sends JSON numbers. The source reads each amount's original text through the `JSON.parse` reviver's `context.source` and expands exponent notation exactly. No amount passes through a floating-point value.
+
+## Cash flow
+
+The three accounts are investment accounts, so their rows stay out of Cash flow and Spending ([ADR 0138](0138-investment-and-loan-accounts-decide-their-own-cash-flow.md)). A Bitfinex withdrawal is a `corporate_action_out` from a source other than MaiCoin, so it can show that a MAX deposit is the person's own transfer ([ADR 0146](0146-max-rewards-and-outside-crypto-deposits-count-as-income.md)). The `USDT` rename is what lets a USDT withdrawal match. A test covers this.
+
+## Negative margin balances
+
+**Pending the project owner's decision.** A borrowed currency can make a margin wallet balance negative, and investment holdings must be non-negative today. CONTEXT.md also says that margin debt reported inside an investment account is a `margin_loan` balance observation, not a negative Security. This ADR will record the choice before the source is implemented.
+
+## Failures
+
+| Bitfinex answer | Failure |
+| --- | --- |
+| Bad key or signature (10100, 10112) | `authentication-failed` |
+| Nonce too small (10114) | `authentication-failed`, with a hint to use a dedicated key |
+| Missing or write permission | a message naming the permission |
+| Rate limit after retries, server error, maintenance | `source-unavailable` |
+| A response that does not match the contract | `source-validation-failed` |
+
+## Considered options
+
+- **Book deposits and withdrawals from `movements`.** Rejected: it names no wallet, and reading both endpoints risks booking one event twice.
+- **Treat every fill as spot.** Rejected: a margin fill would be booked as an asset purchase.
+- **Leave out fills of unknown type and carry on.** Rejected: a new spot order type would be lost without anyone noticing.
+- **Rename currencies with Bitfinex's symbol map.** Rejected: see Balances.
+
+## Consequences
+
+- The existing store needs a new taxonomy seed step for the Bitfinex Kind route, because applied seed steps do not run again.
+- A withdrawal that was later cancelled stays in the history with its reversal. In a rare case it could still explain a MAX deposit.
+- Withdrawal fees (ledger category 254) are not booked, so balances can differ from the sum of movements.
+
+## Live verification
+
+To check with the project owner's account before the source merges, recording structure only in `docs/research/`:
+
+1. The smallest set of read permissions the calls need.
+2. The account ID a sub-account key returns.
+3. Whether a ledger row can lack a wallet, the signs of categories 101, 104, 105 and 51, and whether a 104 amount includes the fee. An included fee above 1% would stop the MAX own-transfer match.
+4. The order type of a margin fill.
+5. Whether the wallets response carries an HTTP `Date`.
+6. Whether any balance is negative, and which unusual currency codes appear.
+7. Whether amounts arrive as numbers in every endpoint used.
