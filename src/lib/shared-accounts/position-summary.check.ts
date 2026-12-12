@@ -3,7 +3,7 @@ import test from "node:test";
 
 import type { AssetPositionDto, TransactionRowDto } from "../shared-ledger/types.ts";
 import {
-  formatPositionReturn, positionPrice, positionReturnTenths, positionShares, positionsCsv, recentDividends,
+  formatPositionReturn, positionPrice, positionReturnTenths, positionShares, positionsCsv, recentDividends, sortPositions,
 } from "./position-summary.ts";
 
 const position = (symbol: string, units: string, value: number | null, currency = "USD"): AssetPositionDto => ({
@@ -73,6 +73,12 @@ test("the current price is the position value per unit, when both are known", ()
   assert.equal(positionPrice(position("NEW", "10", null)), null);
   assert.equal(positionPrice(position("DUST", "0", 0)), null);
   assert.equal(positionPrice(position("ODD", "--", 12)), null);
+  assert.equal(positionPrice(position("LOAN", "-50", -1600)), 32, "a borrowed holding still has its price");
+});
+
+test("valued positions run from largest to smallest, borrowed ones included, then the unvalued", () => {
+  const rows = [position("NEW", "1", null), position("LOAN", "-50", -1600), position("BIG", "1", 900), position("SMALL", "1", 0.5), position("DEBT", "-1", -0.5)];
+  assert.deepEqual(sortPositions(rows).map(({ symbol }) => symbol), ["BIG", "SMALL", "DEBT", "LOAN", "NEW"]);
 });
 
 test("each holding's share is of the account's valued positions in the same currency", () => {

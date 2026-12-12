@@ -2,6 +2,8 @@
 
 Status: accepted
 
+Accepted amendment: [ADR 0180](./0180-bitfinex-collects-three-wallets-and-a-spot-only-trade-history.md) proposes no candidate between two zero amounts, such as the two legs of an exchange's transfer between its own wallets. The person may still pair them by hand, and a stored link still applies.
+
 A person who exchanges TWD for USD at their bank produces two transactions: a TWD outflow on one account and a USD inflow on another. Since ADR 0140 both sides carry an evidence-backed `transfer.internal` from the bank's exchange label, so neither counts. A Cash-flow transfer link (ADR 0137), however, needs equal amount and currency, so the two sides can never be paired. Cash flow then shows the TWD side as 「另有 1 筆未配對」. That reads like unfinished work, though there is nothing to do and the sides cannot be paired.
 
 **A currency exchange link is a Cash-flow transfer link whose sides are in different currencies.** It has the same lifecycle as any other link: evidence, candidate, confirm, deny, revoke and suspend, stored in the same history.

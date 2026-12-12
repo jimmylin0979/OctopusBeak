@@ -98,6 +98,7 @@ export const ACCOUNT_EVENT_KIND_ENRICHMENT_ROUTE_SCOPES = {
     "yuanta-trade/investment",
     "maicoin/investment",
     "binance/investment",
+    "bitfinex/investment",
   ],
   "loan-event": [
     "yuanta/loan",
