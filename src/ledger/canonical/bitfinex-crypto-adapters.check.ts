@@ -47,3 +47,10 @@ test("only the margin wallet may admit a negative holding", () => {
   // Another source's capture cannot use the margin wallet's account key to widen the rule.
   assert.throws(() => admitCanonicalInvestmentCapture({ ...margin!, sourceId: "binance" }), /non-negative|contract/);
 });
+
+test("Mantle is a coin although its code is also a currency's", () => {
+  const [exchange] = buildBitfinexInvestmentCaptures(bitfinexInput({
+    balances: [{ wallet: "exchange", asset: "MNT", providerCode: "MNT", quantity: { coefficient: "3", scale: 0 } }],
+  }));
+  assert.equal(exchange!.securities.find(({ securityKey }) => securityKey === "bitfinex:MNT")!.securityType, "cryptocurrency");
+});

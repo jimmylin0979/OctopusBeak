@@ -111,9 +111,11 @@ test("each asset is priced through its own market, and stays unvalued without a 
     ticker("tGBPUSD", 1.3, 0, null, null),
     ticker("tUSDJPY", 150, 250, null, null),
     ticker("tAVAX:UST", 1, 1, 30, 5),
+    ticker("tMNTUSD", 2, 3, null, null),
+    ticker("tMNTUST", 1, 1, 0.5, 5),
     ["fUSD", 0.0001, 0.0001, 30, 1, 0.0001, 2, 1, 0, 0, 0, 0, 0, null, null, 0],
   ])));
-  const assets = ["USDT", "BTC", "ETH", "XAUT", "AAA", "BBB", "USD", "EUR", "GBP", "JPY", "AVAX", "TWD", "NONE"]
+  const assets = ["USDT", "BTC", "ETH", "XAUT", "AAA", "BBB", "USD", "EUR", "GBP", "JPY", "AVAX", "MNT", "TWD", "NONE"]
     .map((code) => ({ asset: code, providerCode: code === "USDT" ? "UST" : code }));
   const quotes = bitfinexTwdQuotes(assets, tickers, "32");
   const price = (code: string) => quotes.get(code)?.price;
@@ -126,6 +128,7 @@ test("each asset is priced through its own market, and stays unvalued without a 
   assert.deepEqual(price("USD"), amount("256", 1));
   assert.deepEqual(price("EUR"), amount("3072", 2), "the middle of bid and ask, even with no volume");
   assert.deepEqual(price("JPY"), amount("128", 3), "1 / 200 JPY per USD");
+  assert.deepEqual(price("MNT"), amount("16"), "Mantle shares its code with a currency and is priced as a coin");
   assert.deepEqual(price("TWD"), amount("1"));
   for (const code of ["BBB", "GBP", "NONE"]) assert.equal(price(code), undefined, code);
   assert.deepEqual([...bitfinexTwdQuotes(assets, tickers, null).keys()], ["TWD"]);

@@ -73,7 +73,10 @@ export class BitfinexCryptoAdapterError extends Error {
 }
 
 const ZERO_TWD = { coefficient: "0", scale: 0, currency: "TWD" } as const;
-const FIAT_CURRENCIES = new Set(Intl.supportedValuesOf("currency"));
+// Bitfinex's MNT is Mantle, not the currency of the same code.
+export const BITFINEX_FIAT_CURRENCIES: ReadonlySet<string> = new Set(
+  Intl.supportedValuesOf("currency").filter((code) => code !== "MNT"),
+);
 
 function digest(...parts: string[]): `sha256:${string}` {
   return `sha256:${createHash("sha256").update(parts.join("\u0000")).digest("base64url")}`;
@@ -187,7 +190,7 @@ function captureForWallet(input: BitfinexInvestmentCaptureBuildInput, wallet: Bi
       name: providerCode,
       ticker: asset,
       currency: asset,
-      securityType: FIAT_CURRENCIES.has(asset) ? "cash" : "cryptocurrency",
+      securityType: BITFINEX_FIAT_CURRENCIES.has(asset) ? "cash" : "cryptocurrency",
       identityEvidence: { kind: "producer-security-id", contractVersion: BITFINEX_INVESTMENT_CONTRACT_VERSION },
     })),
     holdings,

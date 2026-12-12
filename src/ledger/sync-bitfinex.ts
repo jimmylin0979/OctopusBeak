@@ -21,6 +21,7 @@ import type {
   BitfinexTrade,
   BitfinexTwdQuote,
 } from "./canonical/bitfinex-crypto-adapters.ts";
+import { BITFINEX_FIAT_CURRENCIES } from "./canonical/bitfinex-crypto-adapters.ts";
 import { BITFINEX_WALLETS, type BitfinexWallet } from "./canonical/bitfinex-holding-sign.ts";
 
 const API_BASE_URL = "https://api.bitfinex.com";
@@ -394,7 +395,6 @@ export function parseTickers(body: unknown): ReadonlyMap<string, BitfinexTicker>
 type Priced = Readonly<{ price: ExactAmount; components: readonly BitfinexPriceComponent[] }>;
 
 const ONE: ExactAmount = { coefficient: "1", scale: 0 };
-const ISO_CURRENCIES = new Set(Intl.supportedValuesOf("currency"));
 
 const pairSymbol = (base: string, quote: string) =>
   base.length === 3 && quote.length === 3 ? `t${base}${quote}` : `t${base}:${quote}`;
@@ -442,7 +442,7 @@ function ustPrice(code: string, tickers: ReadonlyMap<string, BitfinexTicker>): P
     return price && { price, components: usd.components };
   })();
   if (code === "USD") return usdInUst;
-  if (ISO_CURRENCIES.has(code)) return chain(market(tickers, code, "USD", true), usdInUst);
+  if (BITFINEX_FIAT_CURRENCIES.has(code)) return chain(market(tickers, code, "USD", true), usdInUst);
   const viaUsd = market(tickers, code, "USD", false);
   return market(tickers, code, "UST", false)
     ?? chain(market(tickers, code, "BTC", false), market(tickers, "BTC", "UST", false))

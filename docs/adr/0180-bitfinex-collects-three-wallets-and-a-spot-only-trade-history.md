@@ -24,7 +24,7 @@ Each account is named after its wallet: Exchange, Margin or Funding (現貨, 保
 
 - `/v2/auth/r/wallets` gives the total balance of every currency in every wallet. The available balance and unsettled interest are not added. It is a complete Holding snapshot, dated by the response's HTTP `Date`.
 - **Currency codes.** Only `UST` is renamed, to `USDT`, and the source keeps the provider's code as evidence. Every other code stays as sent. Bitfinex's own symbol map is not applied, because it also maps test and derivative codes to `USDt`. Two provider codes that become one code in one wallet fail the sync.
-- **Valuation.** A coin is priced in UST from Bitfinex's tickers (direct, inverse, or through BTC), or through its USD market. A fiat balance converts to USD, then to UST. UST converts to TWD with MAX's public `usdttwd`. A crypto market counts only when its ticker reports trading volume. A fiat quote against USD is the one exception: for an ISO currency it counts when bid and ask are both positive, even with no volume. On 2026-12-12 the EUR, GBP, THB and JPY quotes were within 0.1% of public reference rates. A coin's market gives its last price, and a fiat quote the middle of bid and ask. With no such path the holding stays unvalued in its own units. TWD needs no price. `/v2/calc/fx` is not used, because no documentation page for it was found.
+- **Valuation.** A coin is priced in UST from Bitfinex's tickers (direct, inverse, or through BTC), or through its USD market. A fiat balance converts to USD, then to UST. UST converts to TWD with MAX's public `usdttwd`. A crypto market counts only when its ticker reports trading volume. A fiat quote against USD is the one exception: for an ISO currency it counts when bid and ask are both positive, even with no volume. `MNT` is the one code on Bitfinex that is an ISO currency's but means a coin (Mantle), so it is priced as a coin (checked against the public currency labels on 2026-12-13). On 2026-12-12 the EUR, GBP, THB and JPY quotes were within 0.1% of public reference rates. A coin's market gives its last price, and a fiat quote the middle of bid and ask. With no such path the holding stays unvalued in its own units. TWD needs no price. `/v2/calc/fx` is not used, because no documentation page for it was found.
 
 ## History
 
@@ -66,7 +66,7 @@ Rejected:
 | Bitfinex answer | Failure |
 | --- | --- |
 | Bad key or signature (10100, 10112) | `authentication-failed` |
-| Nonce too small (10114) | `authentication-failed`, with a hint to use a dedicated key |
+| Nonce too small (10114) | `authentication-failed`; the setup steps ask for a dedicated key |
 | Missing or write permission | `api-key-permission-refused` |
 | Rate limit after retries, server error, maintenance | `provider-service-unavailable` |
 | A response that does not match the contract | `source-validation-failed` |
