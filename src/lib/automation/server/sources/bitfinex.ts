@@ -32,8 +32,8 @@ export const BITFINEX_SOURCE: VerifiedSource = {
         "建立新的金鑰，只開啟「帳戶資訊」、「帳戶紀錄」與「錢包」的讀取權限。",
       ),
       localized(
-        "Leave every write permission off. A key that can trade, fund, transfer or withdraw is refused.",
-        "所有寫入權限保持關閉。可下單、放貸、轉帳或提領的金鑰會被拒絕。",
+        "Leave every write permission off. A key that can trade, manage positions, fund, transfer or withdraw is refused.",
+        "所有寫入權限保持關閉。可下單、管理部位、放貸、轉帳或提領的金鑰會被拒絕。",
       ),
       localized(
         "Confirm the new key by email, then copy the API key and secret here.",

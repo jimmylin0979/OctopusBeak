@@ -14,7 +14,7 @@ Bitfinex becomes a Verified source shaped like Binance: `NONBROWSER`, an API key
 
 ## Read-only key
 
-The sync asks `/v2/auth/r/permissions` first. It fails when the key can write `withdraw`, `wallets`, `orders` or `funding`, and tells the person to create a read-only key. It also fails when a read permission it needs is missing. The setup steps say to enable read permissions only.
+The sync asks `/v2/auth/r/permissions` first. It fails when the key can write `withdraw`, `ui_withdraw`, `wallets`, `orders`, `positions` or `funding`, and tells the person to create a read-only key. It also fails when a read permission it needs is missing. The setup steps say to enable read permissions only.
 
 ## Balances
 
@@ -82,12 +82,4 @@ Bitfinex also answers its own refusals with HTTP 500, so a 500 carrying an error
 
 ## Live verification
 
-To check with the project owner's account before the source merges, recording structure only in `docs/research/`:
-
-1. The smallest set of read permissions the calls need.
-2. The account ID a sub-account key returns.
-3. Whether a ledger row can lack a wallet, the signs of categories 101, 104, 105 and 51, and whether a 104 amount includes the fee. An included fee above 1% would stop the MAX own-transfer match.
-4. The order type of a margin fill.
-5. Whether the wallets response carries an HTTP `Date`.
-6. Whether any balance is negative, and which unusual currency codes appear.
-7. Whether amounts arrive as numbers in every endpoint used.
+A run with the project owner's account on 2026-12-12 confirmed the response formats. [The record](../research/2026-12-12-bitfinex-live-probe.md) lists what it showed and what is still inferred: the smallest set of read permissions, the account ID of a sub-account key, the order type of a margin fill, category 105, whether a 104 amount includes the fee (above 1% it would stop the MAX own-transfer match), negative balances and derivative symbols.

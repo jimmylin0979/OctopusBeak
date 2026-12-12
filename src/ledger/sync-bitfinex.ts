@@ -264,7 +264,7 @@ export function parsePermissions(body: unknown): BitfinexPermissions {
   }));
 }
 
-const REFUSED_WRITE_SCOPES = ["withdraw", "wallets", "orders", "funding"];
+const REFUSED_WRITE_SCOPES = ["withdraw", "ui_withdraw", "wallets", "orders", "positions", "funding"];
 const REQUIRED_READ_SCOPES = ["account", "history", "wallets"];
 
 function assertReadOnly(permissions: BitfinexPermissions): void {

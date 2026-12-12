@@ -185,7 +185,7 @@ test("a run keeps only the account ID and reads each ledger category on its own"
 });
 
 test("a key that can write, or cannot read, is refused before anything is collected", async () => {
-  for (const scope of ["withdraw", "wallets", "orders", "funding"]) {
+  for (const scope of ["withdraw", "wallets", "orders", "funding", "ui_withdraw", "positions"]) {
     const bitfinex = fakeBitfinex({ "/v2/auth/r/permissions": () => ({ text: JSON.stringify([...PERMISSIONS, [scope, 1, 1]]) }) });
     await assert.rejects(bitfinex.collect(), failure("permission", new RegExp(`read-only.*${scope}|${scope}.*read-only`)));
     assert.equal(bitfinex.calls.length, 1);
