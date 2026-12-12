@@ -18,6 +18,7 @@ import type {
 import { sumInvestmentExactAmounts, investmentExactAmountsEqual } from "./investment-exact-amount.ts";
 import { sourceInstitution, type InstitutionKey } from "../../lib/institutions/institutions.ts";
 import { isCalendarDate } from "../../lib/time/calendar-date.ts";
+import { holdingMayBeNegative, SIGNED_COEFFICIENT } from "./bitfinex-holding-sign.ts";
 
 export { YUANTA_FOREIGN_SETTLEMENT_CONTRACT_VERSION };
 
@@ -330,15 +331,15 @@ function rfc3339(value: string, label: string) {
     throw new CanonicalInvestmentAdmissionError(`${label} must be RFC3339.`);
   return value;
 }
-function amount(value: InvestmentExactAmount, label: string) {
+function amount(value: InvestmentExactAmount, label: string, signed = false) {
   if (
     !value ||
-    !INTEGER.test(value.coefficient) ||
+    !(signed ? SIGNED_COEFFICIENT : INTEGER).test(value.coefficient) ||
     !Number.isSafeInteger(value.scale) ||
     value.scale < 0
   )
     throw new CanonicalInvestmentAdmissionError(
-      `${label} must be an exact non-negative amount.`,
+      signed ? `${label} must be an exact amount.` : `${label} must be an exact non-negative amount.`,
     );
 }
 function stableJson(value: unknown): string {
@@ -635,8 +636,8 @@ export function admitCanonicalInvestmentCapture(
       throw new CanonicalInvestmentAdmissionError(
         "Holding requires a captured Security and quantity or valuation.",
       );
-    if (holding.quantity) amount(holding.quantity, "Holding quantity");
-    if (holding.valuation) amount(holding.valuation, "Holding valuation");
+    if (holding.quantity) amount(holding.quantity, "Holding quantity", holdingMayBeNegative(capture));
+    if (holding.valuation) amount(holding.valuation, "Holding valuation", holdingMayBeNegative(capture));
     if (holding.cost) amount(holding.cost, "Holding cost");
     assertInvestmentHoldingSourceLots(capture.sourceId, holding);
     if (
