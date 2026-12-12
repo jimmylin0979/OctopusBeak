@@ -43,7 +43,7 @@ Bitfinex sends JSON numbers. The source reads each amount's original text throug
 
 ## Cash flow
 
-The three accounts are investment accounts, so their rows stay out of Cash flow and Spending ([ADR 0138](0138-investment-and-loan-accounts-decide-their-own-cash-flow.md)). A Bitfinex withdrawal is a `corporate_action_out` from a source other than MaiCoin, so it can show that a MAX deposit is the person's own transfer ([ADR 0146](0146-max-rewards-and-outside-crypto-deposits-count-as-income.md)). The `USDT` rename is what lets a USDT withdrawal match. A transfer between wallets never left the exchange, so its outgoing row is not offered for the match: a Bitfinex outflow is left out when another Bitfinex wallet received the same quantity of the coin on the same day. A withdrawal that happens to equal such a receipt is left out too, and the MAX deposit then counts as income. Tests cover both.
+The three accounts are investment accounts, so their rows are listed but never counted in Cash flow totals, and stay out of Spending ([ADR 0138](0138-investment-and-loan-accounts-decide-their-own-cash-flow.md)). A Bitfinex withdrawal is a `corporate_action_out` from a source other than MaiCoin, so it can show that a MAX deposit is the person's own transfer ([ADR 0146](0146-max-rewards-and-outside-crypto-deposits-count-as-income.md)). The `USDT` rename is what lets a USDT withdrawal match. A transfer between wallets never left the exchange, so its outgoing row is not offered for the match: a Bitfinex outflow is left out when another Bitfinex wallet received the same quantity of the coin on the same day. A withdrawal that happens to equal such a receipt is left out too, and the MAX deposit then counts as income. Tests cover both.
 
 ## Negative margin balances
 
@@ -51,7 +51,7 @@ A borrowed currency can make a margin wallet balance negative. The project owner
 
 Admission and the commit boundary use one shared rule. It allows a negative amount only when the capture's source is `bitfinex` and its account key is the margin wallet's key derived from its connection key, so no capture field can widen the exception. A negative zero is rejected. The database has no sign constraint on holding observations, so no schema migration is needed.
 
-Net position and daily history add signed amounts, so a negative holding reduces them. Allocation and shares do not show the negative part: an account or position at or below zero has no share, a category at or below zero has no slice, and a negative balance inside a positive total only reduces that total.
+Net position and daily history add signed amounts, so a negative holding reduces them. Allocation and shares do not show the negative part: an account or position at or below zero has no share, a category at or below zero has no slice, and a negative balance inside a positive total only reduces that total. Two shared screens do not yet treat the sign: account tables order by size, and the allocation chart's hover detail can list a negative account with a negative share (#42).
 
 Rejected:
 
@@ -65,11 +65,13 @@ Rejected:
 | --- | --- |
 | Bad key or signature (10100, 10112) | `authentication-failed` |
 | Nonce too small (10114) | `authentication-failed`, with a hint to use a dedicated key |
-| Missing or write permission | a message naming the permission |
-| Rate limit after retries, server error, maintenance | `source-unavailable` |
+| Missing or write permission | `api-key-permission-refused` |
+| Rate limit after retries, server error, maintenance | `provider-service-unavailable` |
 | A response that does not match the contract | `source-validation-failed` |
 
 Bitfinex also answers its own refusals with HTTP 500, so a 500 carrying an error body that matches no row above is a rejected request (`source-collection-failed`) and is not retried. Any other 5xx is a server error.
+
+The screen shows the Failure code's own words, never the thrown message, so the two codes above are new and only this source raises them ([ADR 0068](0068-one-failure-classification.md)). Their words name a read-only key and its read permissions, and a temporary outage. A nonce collision keeps `authentication-failed`, and the setup steps ask for a key used by this app only.
 
 ## Considered options
 

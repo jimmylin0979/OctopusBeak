@@ -12,7 +12,7 @@ import { createBitfinexWorkflow } from "../../lib/automation/bitfinex-workflow.t
 import { createWorkflowFinancialCommitPort } from "../../lib/automation/workflow-financial-commit.ts";
 import { strictSourceText } from "../../lib/automation/source-text.ts";
 import { createWorkflowExecutor } from "../../lib/automation/workflow-executor.ts";
-import { FailureCodeError } from "../../lib/automation/workflow-failures.ts";
+import { FailureCodeError, workflowFailureExplanation, workflowFailureShortExplanation } from "../../lib/automation/workflow-failures.ts";
 import { createTestPGlite } from "./baseline-test-template.ts";
 import { createPGliteCanonicalOverviewQuery } from "./overview.ts";
 import { readAssetsPage } from "./financial-pages.ts";
@@ -144,7 +144,22 @@ test("Bitfinex workflow commits three wallets and their history through the cano
 
     globalThis.fetch = bitfinexFetch({ write: 1 });
     await assert.rejects(run("synthetic-bitfinex-writable"),
-      (error: unknown) => error instanceof FailureCodeError && error.errorCode === "authentication-failed" && /withdraw/.test(error.message));
+      (error: unknown) => error instanceof FailureCodeError && error.errorCode === "api-key-permission-refused" && /withdraw/.test(error.message));
+
+    // What the screen shows is the Failure code's own words, never the thrown message.
+    globalThis.fetch = (async () => new Response('{"error":"ERR_UNAVAILABLE"}', { status: 503 })) as typeof fetch;
+    await assert.rejects(run("synthetic-bitfinex-outage"),
+      (error: unknown) => error instanceof FailureCodeError && error.errorCode === "provider-service-unavailable");
+    for (const locale of ["zh-TW", "en"]) {
+      for (const code of ["api-key-permission-refused", "provider-service-unavailable"]) {
+        for (const words of [workflowFailureExplanation(code, locale), workflowFailureShortExplanation(code, locale)]) {
+          assert.ok(words, `${code} has words in ${locale}`);
+          assert.doesNotMatch(words, /登入表單|login/iu);
+        }
+      }
+    }
+    assert.match(workflowFailureExplanation("api-key-permission-refused", "zh-TW")!, /唯讀.*帳戶資訊.*帳戶紀錄.*錢包/u);
+    assert.match(workflowFailureExplanation("provider-service-unavailable", "zh-TW")!, /Bitfinex.*稍後/u);
 
     // Cancelling while a request is in flight ends the run as cancelled and commits nothing.
     const cancel = new AbortController();

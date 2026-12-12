@@ -23,9 +23,9 @@ export type BitfinexWorkflowInput = Readonly<{
 const FAILURE_CODES: Readonly<Record<BitfinexFailureKind, TypedWorkflowErrorCode>> = {
   credential: "authentication-failed",
   nonce: "authentication-failed",
-  permission: "authentication-failed",
-  "rate-limited": "source-unavailable",
-  unavailable: "source-unavailable",
+  permission: "api-key-permission-refused",
+  "rate-limited": "provider-service-unavailable",
+  unavailable: "provider-service-unavailable",
   "invalid-response": "source-validation-failed",
   rejected: "source-collection-failed",
 };

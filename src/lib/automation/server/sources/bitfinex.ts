@@ -28,8 +28,8 @@ export const BITFINEX_SOURCE: VerifiedSource = {
     steps: [
       localized("Sign in to Bitfinex and open API Keys.", "登入 Bitfinex 後開啟 API 金鑰頁面。"),
       localized(
-        "Create a new key and enable read permission only for Account Info, Account History and Wallets.",
-        "建立新的金鑰，只開啟「帳戶資訊」、「帳戶紀錄」與「錢包」的讀取權限。",
+        "Create a new key for this app only (a key shared with another program fails to sign in) and enable read permission only for Account Info, Account History and Wallets.",
+        "建立專供本 App 的新金鑰（與其他程式共用會登入失敗），只開啟「帳戶資訊」、「帳戶紀錄」與「錢包」的讀取權限。",
       ),
       localized(
         "Leave every write permission off. A key that can trade, manage positions, fund, transfer or withdraw is refused.",
