@@ -2,7 +2,7 @@
 
 Status: accepted, except the negative margin balance decision, which is pending
 
-Builds on the Binance source ([ADR 0084](0084-binance-declares-a-bounded-trade-history.md)), [ADR 0057](0057-verified-source-definition-owns-every-per-source-fact.md) and [ADR 0077](0077-a-verified-product-declares-its-collection-period.md). Request and response facts come from the Bitfinex documentation and public API. The signature scheme comes from Bitfinex's own Node client. Anything only a real account can show is listed under [Live verification](#live-verification).
+Builds on the Binance source ([ADR 0084](0084-binance-declares-bounded-trade-history.md)), [ADR 0057](0057-verified-source-definition-owns-every-per-source-fact.md) and [ADR 0077](0077-a-verified-product-declares-its-collection-period.md). Request and response facts come from the Bitfinex documentation and public API. The signature scheme comes from Bitfinex's own Node client. Anything only a real account can show is listed under [Live verification](#live-verification).
 
 Bitfinex becomes a Verified source shaped like Binance: `NONBROWSER`, an API key and secret, Institution `bitfinex`. The exchange, margin and funding wallets are three Crypto financial accounts, because Bitfinex keeps a separate balance and ledger for each. Unrealized position profit and loss, margin and derivative trades, and funding interest records are out of scope. Interest still shows in the balances.
 
