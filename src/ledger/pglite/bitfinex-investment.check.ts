@@ -38,6 +38,17 @@ test("a borrowed margin balance commits, reads back negative and reduces the acc
     await assert.rejects(commitPGliteCanonicalInvestmentCapture(store, {
       capture: { ...margin!, holdings: [{ ...margin!.holdings[0]!, cost: { ...amount("-1"), currency: "TWD" } }] },
     }), /non-negative/);
+
+    const [traded] = buildBitfinexInvestmentCaptures(bitfinexInput({ captureId: "run-5" }));
+    const [first, ...rest] = traded!.transactions;
+    for (const tampered of [
+      { ...first!, quantity: amount("-1") },
+      { ...first!, cashEffect: { ...first!.cashEffect, ...amount("-1") } },
+    ]) {
+      await assert.rejects(commitPGliteCanonicalInvestmentCapture(store, {
+        capture: { ...traded!, transactions: [tampered, ...rest] },
+      }), /non-negative/);
+    }
   } finally {
     await store.close();
   }

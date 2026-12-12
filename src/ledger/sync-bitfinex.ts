@@ -5,6 +5,8 @@ import {
   multiplyExact,
   normalizeExact,
   type ExactAmount,
+  isZeroExact,
+  absoluteExact,
 } from "../lib/shared-money/exact-money.ts";
 import {
   collectionPeriod,
@@ -97,7 +99,8 @@ export function classifyBitfinexResponse(status: number, text: string, path: str
   if (code === 10114) return fail("nonce");
   if (/permission|not permitted|action disabled/iu.test(refusal?.message ?? "")) return fail("permission");
   if (code === 10100 || code === 10112 || status === 401) return fail("credential");
-  if (code === 20060 || (status >= 500 && !refusal)) return fail("unavailable");
+  // Bitfinex answers its own refusals with HTTP 500, so only that status needs a body to tell them apart.
+  if (code === 20060 || status > 500 || (status === 500 && !refusal)) return fail("unavailable");
   return fail("rejected");
 }
 
@@ -223,10 +226,7 @@ function decimal(value: unknown, label: string): ExactAmount {
   return normalizeExact({ coefficient: coefficient.toString(), scale: Math.max(0, scale) });
 }
 
-const isZero = (value: ExactAmount) => value.coefficient === "0";
 const isNegative = (value: ExactAmount) => value.coefficient.startsWith("-");
-const absolute = (value: ExactAmount): ExactAmount =>
-  ({ coefficient: value.coefficient.replace("-", ""), scale: value.scale });
 
 function identifier(value: unknown, label: string): string {
   if (value instanceof BitfinexNumber && /^\d{1,19}$/u.test(value.source)) return value.source;
@@ -281,7 +281,7 @@ export function parseWallets(body: unknown): readonly BitfinexBalance[] {
     const [wallet, code, balance] = array(value, "wallet");
     const quantity = decimal(balance, "wallet balance");
     const row = { wallet: walletName(wallet, "wallet balance"), ...currency(code, "wallet balance"), quantity };
-    return isZero(quantity) ? [] : [row];
+    return isZeroExact(quantity) ? [] : [row];
   });
 }
 
@@ -310,7 +310,7 @@ export function parseTrades(body: unknown): Readonly<{ trades: readonly Bitfinex
       throw invalid(`Bitfinex trade has a missing or unknown order type${typeof orderType === "string" ? ` ${orderType}` : ""}.`);
     const amount = decimal(executed, "trade amount");
     const unit = decimal(price, "trade price");
-    if (isZero(amount) || isZero(unit) || isNegative(unit)) throw invalid("Bitfinex trade has no usable amount and price.");
+    if (isZeroExact(amount) || isZeroExact(unit) || isNegative(unit)) throw invalid("Bitfinex trade has no usable amount and price.");
     const baseCode = currency(base, "trade");
     return [{
       id: identifier(id, "trade"),
@@ -318,8 +318,8 @@ export function parseTrades(body: unknown): Readonly<{ trades: readonly Bitfinex
       baseProviderCode: baseCode.providerCode,
       quoteAsset: currency(quote, "trade").asset,
       side: isNegative(amount) ? "sell" : "buy",
-      quantity: absolute(amount),
-      quoteQuantity: multiplyExact(absolute(amount), unit),
+      quantity: absoluteExact(amount),
+      quoteQuantity: multiplyExact(absoluteExact(amount), unit),
       time: instant(time, "trade"),
     }];
   });
@@ -343,7 +343,7 @@ export function parseLedgers(body: unknown, category: BitfinexLedgerCategory): r
     const amount = decimal(amountValue, "ledger amount");
     const direction = isNegative(amount) ? "out" : "in";
     const expected = CATEGORY_DIRECTION[category];
-    if (isZero(amount) || (expected !== null && direction !== expected))
+    if (isZeroExact(amount) || (expected !== null && direction !== expected))
       throw invalid(`Bitfinex ledger category ${category} has an amount of the wrong sign.`);
     return {
       id: identifier(id, "ledger row"),
@@ -351,7 +351,7 @@ export function parseLedgers(body: unknown, category: BitfinexLedgerCategory): r
       ...currency(code, "ledger row"),
       category,
       direction,
-      amount: absolute(amount),
+      amount: absoluteExact(amount),
       time: instant(time, "ledger row"),
     };
   });
@@ -386,7 +386,7 @@ export function parseTickers(body: unknown): ReadonlyMap<string, BitfinexTicker>
       bid: optional(bid) ?? { coefficient: "0", scale: 0 },
       ask: optional(ask) ?? { coefficient: "0", scale: 0 },
       last: optional(last),
-      traded: traded !== null && !isZero(traded),
+      traded: traded !== null && !isZeroExact(traded),
     }]];
   }));
 }
@@ -400,7 +400,7 @@ const pairSymbol = (base: string, quote: string) =>
   base.length === 3 && quote.length === 3 ? `t${base}${quote}` : `t${base}:${quote}`;
 
 const positive = (value: ExactAmount | null): value is ExactAmount =>
-  value !== null && !isZero(value) && !isNegative(value);
+  value !== null && !isZeroExact(value) && !isNegative(value);
 
 const text = ({ coefficient, scale }: ExactAmount) => {
   const digits = coefficient.padStart(scale + 1, "0");

@@ -36,6 +36,7 @@ test("each answer is read as its body or as the failure it proves", () => {
   assert.equal(kind(429, '{"error":"ERR_RATE_LIMIT"}'), "rate-limited");
   assert.equal(kind(503, '["error",20060,"maintenance"]'), "unavailable");
   assert.equal(kind(502, "bad gateway"), "unavailable");
+  assert.equal(kind(503, '{"error":"ERR_UNAVAILABLE"}'), "unavailable", "a gateway's own error body is still an outage");
   assert.equal(kind(500, '["error",10020,"limit: invalid"]'), "rejected");
 });
 

@@ -75,13 +75,14 @@ test("Bitfinex workflow commits three wallets and their history through the cano
     Object.assign(process.env, server.env);
     child = requirePGliteChildRpcClientFromEnv();
     await child.ready;
+    const events: string[] = [];
     const executor = createWorkflowExecutor([createBitfinexWorkflow()], {
       browser: { withPage: async () => { throw new Error("Bitfinex does not use a browser."); } },
       text: strictSourceText,
       humanAssistance: { request: async () => { throw new Error("Bitfinex does not request assistance."); } },
       financialCommit: createWorkflowFinancialCommitPort(child.workflow),
       commitAttempts: { record: async () => undefined },
-      events: { append: async () => undefined },
+      events: { append: async (event) => { events.push(JSON.stringify(event)); } },
       now: () => "2026-10-31T07:00:00.000Z",
     });
     const input = { credentials: { bitfinex_api_key: "test-key", bitfinex_api_secret: "test-secret" } };
@@ -137,6 +138,18 @@ test("Bitfinex workflow commits three wallets and their history through the cano
     globalThis.fetch = bitfinexFetch({ write: 1 });
     await assert.rejects(run("synthetic-bitfinex-writable"),
       (error: unknown) => error instanceof FailureCodeError && error.errorCode === "authentication-failed" && /withdraw/.test(error.message));
+
+    // Cancelling while a request is in flight ends the run as cancelled and commits nothing.
+    const cancel = new AbortController();
+    globalThis.fetch = (async () => {
+      cancel.abort();
+      throw cancel.signal.reason;
+    }) as typeof fetch;
+    const committed = await count("SELECT COUNT(*)::int AS count FROM investment_transactions");
+    events.length = 0;
+    await assert.rejects(executor.run("sync-bitfinex", "synthetic-bitfinex-cancelled", input, cancel.signal));
+    assert.match(events.at(-1) ?? "", /run-cancelled/);
+    assert.equal(await count("SELECT COUNT(*)::int AS count FROM investment_transactions"), committed);
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of Object.keys(server.env)) {

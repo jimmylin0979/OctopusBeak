@@ -65,6 +65,8 @@ Rejected:
 | Rate limit after retries, server error, maintenance | `source-unavailable` |
 | A response that does not match the contract | `source-validation-failed` |
 
+Bitfinex also answers its own refusals with HTTP 500, so a 500 carrying an error body that matches no row above is a rejected request (`source-collection-failed`) and is not retried. Any other 5xx is a server error.
+
 ## Considered options
 
 - **Book deposits and withdrawals from `movements`.** Rejected: it names no wallet, and reading both endpoints risks booking one event twice.
