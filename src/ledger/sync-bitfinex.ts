@@ -562,10 +562,13 @@ export async function collectBitfinexSource(
   const { windows } = collectionPeriod({ today, ...options.period });
   const start = Date.parse(`${windows.at(-1)!.start}T00:00:00.000+08:00`);
   const end = Date.parse(options.now());
-  const { trades, excludedCount } = parseTrades(await history(client, "/auth/r/trades/hist", { sort: -1 }, start, end, 2));
-  const movements: BitfinexMovement[] = [];
+  // Every history is read before any of it is parsed, so one run shows each answer.
+  const tradeRows = await history(client, "/auth/r/trades/hist", { sort: -1 }, start, end, 2);
+  const ledgerRows: (readonly [BitfinexLedgerCategory, unknown[]])[] = [];
   for (const category of BITFINEX_LEDGER_CATEGORIES)
-    movements.push(...parseLedgers(await history(client, "/auth/r/ledgers/hist", { category }, start, end, 3), category));
+    ledgerRows.push([category, await history(client, "/auth/r/ledgers/hist", { category }, start, end, 3)]);
+  const { trades, excludedCount } = parseTrades(tradeRows);
+  const movements = ledgerRows.flatMap(([category, rows]) => parseLedgers(rows, category));
 
   const tickers = parseTickers((await client.publicGet(`${PUBLIC_API_BASE_URL}/v2/tickers?symbols=ALL`, "tickers")).body);
   const valuationQuotes = bitfinexTwdQuotes(balances, tickers, await maxUsdtTwd(client, options.signal));
