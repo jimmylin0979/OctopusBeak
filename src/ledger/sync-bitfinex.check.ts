@@ -103,7 +103,7 @@ test("each asset is priced through its own market, and stays unvalued without a 
     ticker("tUSTUSD", 1, 1, 1.25, 100),
     ticker("tBTCUST", 1, 1, 60000, 5),
     ticker("tETHBTC", 1, 1, 0.05, 5),
-    ticker("tUSTXAUT", 1, 1, 0.0005, 5),
+    ticker("tUST:XAUT", 1, 1, 0.0005, 5),
     ticker("tAAAUSD", 1, 1, 10, 5),
     ticker("tBBBUST", 1, 1, 3, 0),
     ticker("tEURUSD", 1.1, 1.3, null, null),
