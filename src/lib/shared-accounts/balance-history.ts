@@ -110,7 +110,9 @@ function recordedBalances(input: HistoryInput): Map<string, number> {
     if (!amount) continue;
     const key = historyPointKey(row);
     const current = byDay.get(row.date);
-    if (!current || key > current.key) byDay.set(row.date, { key, balance: Math.abs(amount.value) });
+    // An asset account can be borrowed below zero (ADR 0180); a debt is drawn as its size.
+    const balance = side === "assets" ? amount.value : Math.abs(amount.value);
+    if (!current || key > current.key) byDay.set(row.date, { key, balance });
   }
   return new Map([...byDay].map(([day, { balance }]) => [day, balance]));
 }

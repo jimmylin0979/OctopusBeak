@@ -357,3 +357,19 @@ test("a denied exchange is never proposed or linked again", () => {
   const [out, into] = exchange();
   assert.equal(cashFlowTransferRefusal(out, into, "manual", cashFlowTransferContext([], history)), "denied");
 });
+
+test("two zero amounts move no cash, so they are never proposed but may still be paired by hand", () => {
+  const zero = { coefficient: "0", scale: 0, currency: "TWD" };
+  const sides = [side("out", "outflow", { amount: zero }), side("in", "inflow", { amount: zero })];
+  assert.deepEqual(pairCashFlowTransfers(sides, [], new Map()), { links: [], suspended: [], candidates: [] });
+  assert.equal(cashFlowTransferRefusal(sides[0]!, sides[1]!, "candidate", none), "amount");
+  assert.equal(cashFlowTransferRefusal(sides[0]!, sides[1]!, "manual", none), null);
+  const otherCurrency = side("in", "inflow", { amount: { ...zero, currency: "USD" }, exchangeLabel: true });
+  assert.equal(cashFlowTransferRefusal(sides[0]!, otherCurrency, "candidate", none), "amount");
+  const stored = [{
+    outflowTransactionId: "out", inflowTransactionId: "in",
+    origin: { kind: "manual" as const, eventId: "event", decidedAtKnowledge: 1 },
+  }];
+  assert.deepEqual(pairCashFlowTransfers(sides, stored, new Map()).links.map((link) => link.linkId), ["out/in"],
+    "a stored link still applies");
+});

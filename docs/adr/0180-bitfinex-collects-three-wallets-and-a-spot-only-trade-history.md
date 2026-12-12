@@ -45,13 +45,15 @@ Bitfinex sends JSON numbers. The source reads each amount's original text throug
 
 The three accounts are investment accounts, so their rows are listed but never counted in Cash flow totals, and stay out of Spending ([ADR 0138](0138-investment-and-loan-accounts-decide-their-own-cash-flow.md)). A Bitfinex withdrawal is a `corporate_action_out` from a source other than MaiCoin, so it can show that a MAX deposit is the person's own transfer ([ADR 0146](0146-max-rewards-and-outside-crypto-deposits-count-as-income.md)). The `USDT` rename is what lets a USDT withdrawal match. A transfer between wallets never left the exchange, so its outgoing row is not offered for the match: a Bitfinex outflow is left out when another Bitfinex wallet received the same quantity of the coin on the same day. A withdrawal that happens to equal such a receipt is left out too, and the MAX deposit then counts as income. Tests cover both.
 
+Both legs of a wallet transfer carry a zero cash effect, so Cash flow proposed them as a transfer to confirm. A candidate now needs a nonzero amount on at least one side (amending [ADR 0137](0137-cash-flow-pairs-transfers-across-sources-at-the-report-level.md) and [ADR 0143](0143-cash-flow-pairs-a-currency-exchange-across-currencies.md)). The rule is shared, so Binance's wallet transfers stop being proposed too. Manual pairing and stored links are unchanged.
+
 ## Negative margin balances
 
 A borrowed currency can make a margin wallet balance negative. The project owner decided on 2026-12-12 to show it as it is. **The quantity and valuation of a holding in the Bitfinex margin account may be negative.** Every other amount stays non-negative: the exchange and funding accounts, every other source, holding cost, and transaction quantity and cash effect.
 
 Admission and the commit boundary use one shared rule. It allows a negative amount only when the capture's source is `bitfinex` and its account key is the margin wallet's key derived from its connection key, so no capture field can widen the exception. A negative zero is rejected. The database has no sign constraint on holding observations, so no schema migration is needed.
 
-Net position and daily history add signed amounts, so a negative holding reduces them. Allocation and shares do not show the negative part: an account or position at or below zero has no share, a category at or below zero has no slice, and a negative balance inside a positive total only reduces that total. Two shared screens do not yet treat the sign: account tables order by size, and the allocation chart's hover detail can list a negative account with a negative share (#42).
+Net position and daily history add signed amounts, so a negative holding reduces them. Allocation and shares do not show the negative part: an account or position at or below zero has no share, a category at or below zero has no slice, and a negative balance inside a positive total only reduces that total. The balance history of an asset account keeps the sign, so a borrowed margin account is drawn below zero; a liability account's history is drawn as the size of the debt, as before. Two shared screens do not yet treat the sign: account tables order by size, and the allocation chart's hover detail can list a negative account with a negative share (#42).
 
 Rejected:
 
