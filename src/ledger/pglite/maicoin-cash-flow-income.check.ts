@@ -182,3 +182,35 @@ test("a deposit matching a Bitfinex UST withdrawal is the person's own transfer,
     assert.deepEqual(rowOf(report, deposit)?.cashFlow, NOT_COUNTED);
   });
 });
+
+const ledgerRow = (id: number, wallet: string, amount: string) =>
+  `[${id},"UST","${wallet}",${Date.parse("2026-09-09T10:00:00+08:00")},null,${amount},0,null,"text"]`;
+
+async function commitBitfinexLedgers(fixture: SpendingCategoryFixture, transfers: string[], withdrawals: string[]) {
+  const movements = [
+    ...parseLedgers(parseBitfinexJson(`[${transfers.join()}]`), 51),
+    ...parseLedgers(parseBitfinexJson(`[${withdrawals.join()}]`), 104),
+  ];
+  for (const capture of buildBitfinexInvestmentCaptures(bitfinexInput({ balances: [], trades: [], movements })))
+    await commitPGliteCanonicalInvestmentCapture(fixture.store, { capture });
+}
+
+test("moving coins between Bitfinex wallets before withdrawing leaves one outflow to match", async () => {
+  await withFixture(async (fixture) => {
+    await commitBitfinexLedgers(fixture,
+      [ledgerRow(701, "funding", "-100.5"), ledgerRow(702, "exchange", "100.5")],
+      [ledgerRow(703, "exchange", "-100.5")]);
+    const deposit = await addMaxInflow(fixture, { coin: "USDT", quantity: "100", date: "2026-09-10", valueTwd: 3200 });
+    const report = await readPGliteCashFlow(fixture.store, SEPTEMBER);
+    assert.deepEqual(rowOf(report, deposit)?.cashFlow, NOT_COUNTED);
+  });
+});
+
+test("a Bitfinex wallet transfer alone never explains a MAX deposit", async () => {
+  await withFixture(async (fixture) => {
+    await commitBitfinexLedgers(fixture, [ledgerRow(711, "funding", "-100"), ledgerRow(712, "exchange", "100")], []);
+    const deposit = await addMaxInflow(fixture, { coin: "USDT", quantity: "100", date: "2026-09-10", valueTwd: 3200 });
+    const report = await readPGliteCashFlow(fixture.store, SEPTEMBER);
+    assert.deepEqual(rowOf(report, deposit)?.cashFlow, { class: "inflow", group: "income" });
+  });
+});
