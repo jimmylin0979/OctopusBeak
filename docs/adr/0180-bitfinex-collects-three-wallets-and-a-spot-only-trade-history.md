@@ -20,14 +20,14 @@ The sync asks `/v2/auth/r/permissions` first. It fails when the key can write `w
 
 - `/v2/auth/r/wallets` gives the total balance of every currency in every wallet. The available balance and unsettled interest are not added. It is a complete Holding snapshot, dated by the response's HTTP `Date`.
 - **Currency codes.** Only `UST` is renamed, to `USDT`, and the source keeps the provider's code as evidence. Every other code stays as sent. Bitfinex's own symbol map is not applied, because it also maps test and derivative codes to `USDt`. Two provider codes that become one code in one wallet fail the sync.
-- **Valuation.** A coin is priced in UST from Bitfinex's tickers (direct, inverse, or through BTC), or through its USD market. A fiat balance converts to USD, then to UST. UST converts to TWD with MAX's public `usdttwd`. A market counts only when its ticker reports trading volume. With no such path the holding stays unvalued in its own units. TWD needs no price. `/v2/calc/fx` is not used, because no documentation page for it was found.
+- **Valuation.** A coin is priced in UST from Bitfinex's tickers (direct, inverse, or through BTC), or through its USD market. A fiat balance converts to USD, then to UST. UST converts to TWD with MAX's public `usdttwd`. With no such path the holding stays unvalued in its own units. **Open:** some fiat tickers report a price with no trading volume, and whether such a quote is reliable is not yet decided. TWD needs no price. `/v2/calc/fx` is not used, because no documentation page for it was found.
 
 ## History
 
 The source looks back two years.
 
 - **Spot trades** come from `/v2/auth/r/trades/hist`. A fill is a spot buy or sell only when its order type starts with `EXCHANGE ` and its symbol is not a derivative (`F0`). A fill with a known type without that prefix (`MARKET`, `LIMIT`, `STOP`, `STOP LIMIT`, `TRAILING STOP`, `FOK`, `IOC`) is left out and counted, and the run reports the count. A missing or unknown order type fails the sync with `source-validation-failed`. Reading a missing prefix as margin is an inference to be verified. Fees are not booked, as for Binance.
-- **Deposits, withdrawals and transfers** come from `/v2/auth/r/ledgers/hist`, because a ledger row names its wallet and `/v2/auth/r/movements/hist` does not. Category 101 is a deposit, 104 a withdrawal, 105 the reversal of a cancelled withdrawal, and 51 a transfer. Each row is one movement in its wallet, keyed by its ledger ID. The two sides of a transfer are not paired. A row without a wallet, or with an unknown one, fails the sync. So does an amount whose sign contradicts its category. `movements` is not called, because no key was found that joins it to a ledger row.
+- **Deposits, withdrawals and transfers** come from `/v2/auth/r/ledgers/hist`, because a ledger row names its wallet and `/v2/auth/r/movements/hist` does not. `category` is a request filter and a returned row does not carry it, so the source reads categories 101, 104, 105 and 51 separately, each with its own pages, and the request decides what a row is. Category 101 is a deposit (`corporate_action_in`, positive amount), 104 a withdrawal (`corporate_action_out`, negative), 105 the reversal of a cancelled withdrawal (`corporate_action_in`, positive), and 51 a transfer, whose sign gives the direction. The booked quantity is the absolute amount. Each row is one movement in its wallet, keyed by its ledger ID. The two sides of a transfer are not paired. A row without a wallet, or with an unknown one, fails the sync. So does an amount whose sign contradicts its category. `movements` is not called, because no key was found that joins it to a ledger row.
 - **Pages** are read newest first and de-duplicated by ID. A full page that shares one millisecond fails the sync rather than drop rows.
 - **No complete history is claimed.** Like Binance, the capture declares no `transactionHistory`, because margin fills and interest are left out on purpose.
 
@@ -64,7 +64,7 @@ The three accounts are investment accounts, so their rows stay out of Cash flow 
 
 ## Consequences
 
-- The existing store needs a new taxonomy seed step for the Bitfinex Kind route, because applied seed steps do not run again.
+- The Bitfinex Kind route needs a new taxonomy seed step. An applied step does not run again, and editing one fails the store's signature check. The source contract itself is installed when a store opens ([ADR 0085](0085-a-store-installs-newly-registered-contracts.md)).
 - A withdrawal that was later cancelled stays in the history with its reversal. In a rare case it could still explain a MAX deposit.
 - Withdrawal fees (ledger category 254) are not booked, so balances can differ from the sum of movements.
 
