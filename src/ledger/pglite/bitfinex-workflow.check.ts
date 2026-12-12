@@ -15,6 +15,9 @@ import { createWorkflowExecutor } from "../../lib/automation/workflow-executor.t
 import { FailureCodeError } from "../../lib/automation/workflow-failures.ts";
 import { createTestPGlite } from "./baseline-test-template.ts";
 import { createPGliteCanonicalOverviewQuery } from "./overview.ts";
+import { readAssetsPage } from "./financial-pages.ts";
+import { NO_PREVIEW_VISIBILITY } from "./preview-financial-data.ts";
+import { readAssetsSummary } from "../../lib/assets/assets-summary.ts";
 import { createPgliteOperationalProvider } from "./operational.ts";
 import { PGliteStore } from "./transaction.ts";
 import { createPGliteFinancialPageActions } from "./spending-command.ts";
@@ -58,7 +61,7 @@ function bitfinexFetch(
 
 test("Bitfinex workflow commits three wallets and their history through the canonical worker", async () => {
   const root = await mkdtemp(join(tmpdir(), "bitfinex-pglite-workflow-"));
-  const database = await createTestPGlite("ledger+operational", { dataDir: join(root, "pglite") });
+  const database = await createTestPGlite("full", { dataDir: join(root, "pglite") });
   const store = new PGliteStore(database);
   const server = createPGliteChildRpcServer({
     provider: { operational: createPgliteOperationalProvider(store), financial: createPGliteFinancialLocalPort(createPGliteFinancialRegistry(store, createPGliteFinancialPageActions(store))) },
@@ -110,6 +113,22 @@ test("Bitfinex workflow commits three wallets and their history through the cano
         : [];
     };
     assert.deepEqual(await amounts(), ["TWD:-1600", "TWD:3040", "TWD:384000"]);
+
+    // The renderer's page, carried over the RPC contract, and the Assets page's figures.
+    const page = await child.financial.request("financial.overview.current", []);
+    const negative = page.accounts.filter((account) => account.amountLines.some(({ value }) => value < 0));
+    assert.deepEqual(negative.map(({ amountLines }) => amountLines.map(({ currency, value }) => [currency, value])), [[["TWD", -1600]]],
+      "the borrowed margin account shows its own signed TWD total");
+    assert.equal(page.summary.net.display, "converted");
+    assert.equal(page.summary.net.display === "converted" && page.summary.net.twd, 385440);
+    assert.deepEqual(page.dailyHistory.at(-1)!.netAssets.map(({ currency, value }) => [currency, value]), [["TWD", 385440]]);
+    const assets = await readAssetsPage(store, { expectedSources: [], previewVisibility: NO_PREVIEW_VISIBILITY, today: "2026-10-31" });
+    const summary = readAssetsSummary(assets);
+    assert.equal(summary.state, "ready");
+    if (summary.state === "ready") {
+      assert.equal(summary.total, 385440);
+      assert.equal(summary.shares.has(negative[0]!.id), false, "a negative account has no share");
+    }
 
     globalThis.fetch = bitfinexFetch({ margin: 0 }, "Sat, 31 Oct 2026 08:00:00 GMT");
     await run("synthetic-bitfinex-repaid");

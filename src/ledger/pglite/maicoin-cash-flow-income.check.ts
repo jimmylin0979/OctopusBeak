@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { bitfinexInput } from "../canonical/bitfinex-capture-fixture.ts";
+import { buildBitfinexInvestmentCaptures } from "../canonical/bitfinex-crypto-adapters.ts";
+import { parseBitfinexJson, parseLedgers } from "../sync-bitfinex.ts";
+import { commitPGliteCanonicalInvestmentCapture } from "./investment.ts";
 import { readCashFlowPage } from "./cash-flow-page.ts";
 import { readPGliteCashFlow, type CashFlowReport } from "./cash-flow.ts";
 import { applyPgliteCashFlowTransferSchema } from "./cash-flow-transfer.ts";
@@ -164,5 +168,17 @@ test("Spending is unchanged by MAX income", async () => {
     await addMaxInflow(fixture, { coin: "USDT", quantity: "100", date: "2026-09-10", valueTwd: 3200 });
     assert.deepEqual(await read(), before);
     assert.deepEqual(before.map(([id]) => id), [purchase]);
+  });
+});
+
+test("a deposit matching a Bitfinex UST withdrawal is the person's own transfer, because Bitfinex's UST is USDT", async () => {
+  await withFixture(async (fixture) => {
+    const movements = parseLedgers(parseBitfinexJson(
+      `[[601,"UST","exchange",${Date.parse("2026-09-09T10:00:00+08:00")},null,-100.5,0,null,"Withdrawal"]]`), 104);
+    for (const capture of buildBitfinexInvestmentCaptures(bitfinexInput({ balances: [], trades: [], movements })))
+      await commitPGliteCanonicalInvestmentCapture(fixture.store, { capture });
+    const deposit = await addMaxInflow(fixture, { coin: "USDT", quantity: "100", date: "2026-09-10", valueTwd: 3200 });
+    const report = await readPGliteCashFlow(fixture.store, SEPTEMBER);
+    assert.deepEqual(rowOf(report, deposit)?.cashFlow, NOT_COUNTED);
   });
 });
