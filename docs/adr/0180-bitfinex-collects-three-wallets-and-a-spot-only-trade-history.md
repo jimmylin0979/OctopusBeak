@@ -1,6 +1,6 @@
 # Bitfinex collects three wallets and a spot-only trade history
 
-Status: accepted, except the negative margin balance decision, which is pending
+Status: accepted
 
 Builds on the Binance source ([ADR 0084](0084-binance-declares-bounded-trade-history.md)), [ADR 0057](0057-verified-source-definition-owns-every-per-source-fact.md) and [ADR 0077](0077-a-verified-product-declares-its-collection-period.md). Request and response facts come from the Bitfinex documentation and public API. The signature scheme comes from Bitfinex's own Node client. Anything only a real account can show is listed under [Live verification](#live-verification).
 
@@ -43,7 +43,17 @@ The three accounts are investment accounts, so their rows stay out of Cash flow 
 
 ## Negative margin balances
 
-**Pending the project owner's decision.** A borrowed currency can make a margin wallet balance negative, and investment holdings must be non-negative today. CONTEXT.md also says that margin debt reported inside an investment account is a `margin_loan` balance observation, not a negative Security. This ADR will record the choice before the source is implemented.
+A borrowed currency can make a margin wallet balance negative. The project owner decided on 2026-12-12 to show it as it is. **The quantity and valuation of a holding in the Bitfinex margin account may be negative.** Every other amount stays non-negative: the exchange and funding accounts, every other source, holding cost, and transaction quantity and cash effect.
+
+Admission and the commit boundary use one shared rule. It allows a negative amount only when the capture's source is `bitfinex` and its account key is the margin wallet's key derived from its connection key, so no capture field can widen the exception. A negative zero is rejected. The database has no sign constraint on holding observations, so no schema migration is needed.
+
+Net position and daily history add signed amounts, so a negative holding reduces them. Allocation and shares do not show the negative part: an account or position at or below zero has no share, a category at or below zero has no slice, and a negative balance inside a positive total only reduces that total.
+
+Rejected:
+
+- **Fail the sync.** A person who borrows on margin could never sync.
+- **Leave out negative balances.** It overstates Net position and hides a balance the person holds.
+- **Record a `margin_loan` balance observation.** Net position and daily history do not read it, so they would be overstated. A capture holds one embedded margin amount, not one per currency, and it also books an outflow. A separate loan account needs an account identity that Bitfinex does not report.
 
 ## Failures
 

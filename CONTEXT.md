@@ -268,8 +268,8 @@ The Plaid-aligned canonical reference for an asset held in an investment financi
 _Avoid_: Financial account, holding, legal securities determination
 
 **Investment-account liability**:
-An independently identifiable borrowing associated with investing is represented as a separate `credit` or `loan` financial account. Margin debt that the source reports only as part of an investment account, without independent account identity, remains a `margin_loan` balance observation on that investment account rather than becoming a liability holding or invented account.
-_Avoid_: Liability holding, inferred loan account, negative Security
+An independently identifiable borrowing associated with investing is represented as a separate `credit` or `loan` financial account. Margin debt that the source reports only as part of an investment account, without independent account identity, remains a `margin_loan` balance observation on that investment account rather than becoming a liability holding or invented account. The one exception is the Bitfinex margin account: Bitfinex reports borrowed currency only as a negative wallet balance, so its Holding observations may carry a negative quantity and valuation ([ADR 0180](docs/adr/0180-bitfinex-collects-three-wallets-and-a-spot-only-trade-history.md)). No other account or source may.
+_Avoid_: Liability holding, inferred loan account, negative Security outside the Bitfinex margin account
 
 **Multi-currency financial account**:
 A financial account whose transactions and balance observations may carry different currencies without being split into one canonical account per currency. An optional default currency never overrides the required currency of a transaction amount or balance observation; a currency subaccount is introduced only when the source explicitly establishes its identity.
