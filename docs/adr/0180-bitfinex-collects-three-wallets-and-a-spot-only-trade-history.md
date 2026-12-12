@@ -64,7 +64,7 @@ The three accounts are investment accounts, so their rows stay out of Cash flow 
 
 ## Consequences
 
-- The Bitfinex Kind route needs a new taxonomy seed step. An applied step does not run again, and editing one fails the store's signature check. The source contract itself is installed when a store opens ([ADR 0085](0085-a-store-installs-newly-registered-contracts.md)).
+- The Bitfinex Kind route needs a new taxonomy seed step. An applied step does not run again, and editing one fails the store's signature check. The source contract itself is installed when a store opens ([ADR 0085](0085-opening-a-store-installs-newly-registered-contracts.md)).
 - A withdrawal that was later cancelled stays in the history with its reversal. In a rare case it could still explain a MAX deposit.
 - Withdrawal fees (ledger category 254) are not booked, so balances can differ from the sum of movements.
 
