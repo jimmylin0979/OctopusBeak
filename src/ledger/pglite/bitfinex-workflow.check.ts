@@ -28,7 +28,7 @@ const HTTP_DATE = "Sat, 31 Oct 2026 07:00:00 GMT";
 const at = (date: string) => Date.parse(`${date}T10:00:00+08:00`);
 
 function bitfinexFetch(
-  { write = 0, margin = -50 }: { write?: number; margin?: number } = {},
+  { write = 0, margin = -50, extraTrades = [] }: { write?: number; margin?: number; extraTrades?: unknown[][] } = {},
   date = HTTP_DATE,
 ): typeof fetch {
   const ticker = (symbol: string, last: number) => [symbol, last, 1, last, 1, 0, 0, last, 10, 0, 0];
@@ -43,6 +43,7 @@ function bitfinexFetch(
     "/v2/auth/r/trades/hist": () => [
       [9, "tBTCUST", at("2026-10-11"), 1, 0.2, 60000, "EXCHANGE LIMIT", 60000, 1, -0.1, "BTC"],
       [10, "tBTCUSD", at("2026-10-12"), 2, 1, 60000, "LIMIT", 60000, 1, -0.1, "USD"],
+      ...extraTrades,
     ],
     "/v2/auth/r/ledgers/hist": ({ category }) => category === 101
       ? [[501, "UST", "funding", at("2026-09-01"), null, 100, 100, null, "Deposit"]]
@@ -160,6 +161,24 @@ test("Bitfinex workflow commits three wallets and their history through the cano
     }
     assert.match(workflowFailureExplanation("api-key-permission-refused", "zh-TW")!, /唯讀.*帳戶資訊.*帳戶紀錄.*錢包/u);
     assert.match(workflowFailureExplanation("provider-service-unavailable", "zh-TW")!, /Bitfinex.*稍後/u);
+
+    // Delisted quote currencies of the two-year history commit; a margin fill's quote is never checked.
+    const fill = (id: number, symbol: string, type: string) =>
+      [id, symbol, at("2026-10-13"), id, 2, 17, type, 17, 1, -0.1, "UST"];
+    const transactions = () => count("SELECT COUNT(*)::int AS count FROM investment_transactions");
+    const before = (await transactions())!;
+    globalThis.fetch = bitfinexFetch({ extraTrades: [
+      fill(11, "tUST:MXNT", "EXCHANGE LIMIT"), fill(12, "tUST:CNHT", "EXCHANGE LIMIT"), fill(13, "tUST:ZZZT", "LIMIT"),
+    ] });
+    const delisted = await run("synthetic-bitfinex-delisted") as { counts: Record<string, number> };
+    assert.equal(delisted.counts.excludedTradeCount, 2);
+    assert.equal(await transactions(), before + 2);
+    assert.equal((await createPGliteCanonicalOverviewQuery(store).current()).status, "ok");
+
+    globalThis.fetch = bitfinexFetch({ extraTrades: [fill(14, "tUST:ZZZT", "EXCHANGE LIMIT")] });
+    await assert.rejects(run("synthetic-bitfinex-unknown-quote"),
+      (error: unknown) => error instanceof FailureCodeError && error.errorCode === "source-validation-failed" && /ZZZT/.test(error.message));
+    assert.equal(await transactions(), before + 2);
 
     // Cancelling while a request is in flight ends the run as cancelled and commits nothing.
     const cancel = new AbortController();

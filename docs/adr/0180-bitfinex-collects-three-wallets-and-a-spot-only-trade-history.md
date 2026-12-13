@@ -75,6 +75,14 @@ Bitfinex also answers its own refusals with HTTP 500, so a 500 carrying an error
 
 The screen shows the Failure code's own words, never the thrown message, so the two codes above are new and only this source raises them ([ADR 0068](0068-one-failure-classification.md)). Their words name a read-only key and its read permissions, and a temporary outage. A nonce collision keeps `authentication-failed`, and the setup steps ask for a key used by this app only.
 
+## Quote currencies
+
+A booked fill's cash effect is in its quote currency. A code that is not three capital letters must be listed on the Bitfinex source route: `USDT`, `XAUT`, `TESTUSD`, `TESTUSDT`, `CNHT`, `MXNT`, `EURQ`, `EURR`, `USDQ` and `USDR`.
+
+The list was read on 2026-12-13 from two public endpoints of `api-pub.bitfinex.com`, `/v2/conf/pub:list:pair:exchange` (listed pairs) and `/v2/conf/pub:list:pair:exchange:inactive` (delisted pairs). A pair's quote is the part after its colon, or else its last three characters, and derivative (`F0`) pairs were skipped. The last six codes appear only among delisted pairs. The delisted list carries no dates, and nothing found says it is complete, so the route takes every code in either list and cannot be shown to hold every quote of the past two years.
+
+A booked spot fill quoted in any other such code fails the sync as `source-validation-failed` before anything is committed, rather than being dropped. The thrown message names the code. The person does not see it, because the screen shows only the Failure code's words. A new code is supported by adding it to the route. Margin and derivative fills are left out before this check, so their quote never fails a sync.
+
 ## Considered options
 
 - **Book deposits and withdrawals from `movements`.** Rejected: it names no wallet, and reading both endpoints risks booking one event twice.

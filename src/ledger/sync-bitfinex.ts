@@ -21,7 +21,8 @@ import type {
   BitfinexTrade,
   BitfinexTwdQuote,
 } from "./canonical/bitfinex-crypto-adapters.ts";
-import { BITFINEX_FIAT_CURRENCIES } from "./canonical/bitfinex-crypto-adapters.ts";
+import { BITFINEX_FIAT_CURRENCIES, BITFINEX_INVESTMENT_AUTHORITY_ROUTE } from "./canonical/bitfinex-crypto-adapters.ts";
+import { canonicalSourceRouteRegistration } from "./canonical/canonical-source-route-registry.ts";
 import { BITFINEX_WALLETS, type BitfinexWallet } from "./canonical/bitfinex-holding-sign.ts";
 
 const API_BASE_URL = "https://api.bitfinex.com";
@@ -298,6 +299,15 @@ function symbolCodes(value: unknown): readonly [string, string] {
   return [match[1] ?? match[3]!, match[2] ?? match[4]!];
 }
 
+/** The currency a booked fill's cash effect is in, refused here rather than at commit (ADR 0180). */
+function quoteCurrency(code: string): string {
+  const { asset } = currency(code, "trade");
+  const admitted = canonicalSourceRouteRegistration(BITFINEX_INVESTMENT_AUTHORITY_ROUTE)!.nonIsoFinancialDenominations!;
+  if (!/^[A-Z]{3}$/u.test(asset) && !admitted.includes(asset))
+    throw invalid(`Bitfinex trade has an unsupported quote currency ${asset}.`);
+  return asset;
+}
+
 export function parseTrades(body: unknown): Readonly<{ trades: readonly BitfinexTrade[]; excludedCount: number }> {
   let excludedCount = 0;
   const trades = array(body, "trades").flatMap((value): BitfinexTrade[] => {
@@ -317,7 +327,7 @@ export function parseTrades(body: unknown): Readonly<{ trades: readonly Bitfinex
       id: identifier(id, "trade"),
       baseAsset: baseCode.asset,
       baseProviderCode: baseCode.providerCode,
-      quoteAsset: currency(quote, "trade").asset,
+      quoteAsset: quoteCurrency(quote),
       side: isNegative(amount) ? "sell" : "buy",
       quantity: absoluteExact(amount),
       quoteQuantity: multiplyExact(absoluteExact(amount), unit),

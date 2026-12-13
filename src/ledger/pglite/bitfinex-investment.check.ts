@@ -81,3 +81,19 @@ test("a transfer between an exchange's own wallets is never proposed as a Cash-f
     await store.close();
   }
 });
+
+test("a fill quoted in a delisted currency that is not three letters commits", async () => {
+  const store = new PGliteStore(await createTestPGlite("ledger"));
+  try {
+    const quotes = ["CNHT", "MXNT", "EURQ", "EURR", "USDQ", "USDR"];
+    const [exchange] = buildBitfinexInvestmentCaptures(bitfinexInput({
+      trades: quotes.map((quoteAsset, index) => ({ ...bitfinexInput().trades[0]!, id: `${index}`, quoteAsset })),
+      movements: [],
+    }));
+    await commitPGliteCanonicalInvestmentCapture(store, { capture: exchange! });
+    const stored = await store.query<{ cash_currency: string }>("SELECT cash_currency FROM investment_transactions ORDER BY cash_currency");
+    assert.deepEqual(stored.rows.map((row) => row.cash_currency), [...quotes].sort());
+  } finally {
+    await store.close();
+  }
+});
