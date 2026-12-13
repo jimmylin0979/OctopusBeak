@@ -256,7 +256,7 @@ A provider-specific transaction description whose complete contract-defined stru
 _Avoid_: Keyword-only fund inference, hardcoded destination account, inferred investment from amount
 
 **Crypto holding observation**:
-A holding observation that references a Security classified as `cryptocurrency` within a crypto financial account. BTC, ETH, and similar assets are Securities held by the account rather than separate financial accounts; borrowing is not represented as a negative or liability holding.
+A holding observation that references a Security classified as `cryptocurrency` within a crypto financial account. BTC, ETH, and similar assets are Securities held by the account rather than separate financial accounts; borrowing is not represented as a negative or liability holding. The one exception is borrowed currency in the Bitfinex margin wallet, which is a negative holding ([ADR 0180](docs/adr/0180-bitfinex-collects-three-wallets-and-a-spot-only-trade-history.md)).
 _Avoid_: Crypto financial account, wallet, crypto loan
 
 **Bounded trade history**:

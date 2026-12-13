@@ -46,3 +46,29 @@ test("a holding's return shows its sign in neutral ink, never a gain or loss col
     await server.close();
   }
 });
+
+test("a borrowed holding sorts below the positive ones and one awaiting a valuation comes last", async () => {
+  const server: ViteDevServer = await createServer({
+    configFile: new URL("../../../../vite.config.ts", import.meta.url).pathname,
+    server: { middlewareMode: true },
+    appType: "custom",
+    logLevel: "silent",
+  });
+  try {
+    const { render } = await server.ssrLoadModule("svelte/server") as { render: typeof import("svelte/server").render };
+    const modal = await server.ssrLoadModule("/src/lib/shared-accounts/components/AssetModal.svelte") as {
+      default: Component<Record<string, unknown>>;
+    };
+    const position = (symbol: string, value: number | null) => ({
+      symbol, name: symbol, units: "1", value, valueExact: null, currency: "TWD", cost: null,
+    });
+    const { body } = render(modal.default, {
+      props: { open: true, account: null, rows: [position("AWAITING", null), position("BORROWED", -1600), position("HELD", 500)] },
+    });
+    const order = ["HELD", "BORROWED", "AWAITING"].map((symbol) => body.indexOf(symbol));
+    assert.ok(order.every((at) => at >= 0), "every holding is listed");
+    assert.deepEqual(order, [...order].sort((left, right) => left - right));
+  } finally {
+    await server.close();
+  }
+});
