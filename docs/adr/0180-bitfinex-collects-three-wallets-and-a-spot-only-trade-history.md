@@ -99,3 +99,8 @@ A booked spot fill quoted in any other such code fails the sync as `source-valid
 ## Live verification
 
 A run with the project owner's account on 2026-12-12 confirmed the response formats. [The record](../research/2026-12-12-bitfinex-live-probe.md) lists what it showed and what is still inferred: the smallest set of read permissions, the account ID of a sub-account key, the order type of a margin fill, category 105, whether a 104 amount includes the fee (above 1% it would stop the MAX own-transfer match), negative balances and derivative symbols.
+
+Two further points are inferred, and both concern the derivatives code `USTF0`:
+
+1. **USDt moved to the derivatives wallet.** It is not known whether the receiving leg is booked as `USTF0`. The transfer exclusion matches one coin code, and only `UST` is renamed to `USDT`, so in that case the outgoing `USDT` leg would still be offered for the MAX own-transfer match. It could then explain a MAX deposit that was not this money, which would leave that deposit out of income, or make a real match ambiguous, which would count the deposit as income.
+2. **A code that cannot be priced in the margin wallet.** It is not known whether the margin wallet lists `USTF0` or a like code. No rule prices `USTF0` through `UST`, so without a market of its own it stays unvalued, and then the whole margin account shows no TWD amount. The current net worth leaves the account out, so a borrowed balance in it is not subtracted. The daily history adds holding by holding and still subtracts it, so the two figures differ.
