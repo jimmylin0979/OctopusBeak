@@ -14,6 +14,7 @@ import {
   type AutomationSettingsFile,
   type AutomationSettingsStore,
 } from "./config-files.ts";
+import { withAttachedStatementTypes } from "../../preview-sources/attached-products.ts";
 import { businessDayUtcRange } from "./business-day.ts";
 import { buildAutomationPageModel } from "./page-model.ts";
 import {
@@ -286,7 +287,7 @@ export function assertAutomationTaskCanStartInModel(
       ...settings.read(),
       ...(modelGroup ? { [group.enabledKey]: modelGroup.enabled } : {}),
     };
-    selectStatementTypes(group, selectionSettings, "strict");
+    selectStatementTypes(withAttachedStatementTypes(group), selectionSettings, "strict");
   }
   const missing = missingCredentialKeys(taskId, model.automation.credentials);
   if (missing.length > 0)
