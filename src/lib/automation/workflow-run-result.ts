@@ -25,6 +25,7 @@ export const WORKFLOW_RUN_COUNT_NAMES = [
   "canonicalCaptureCount",
   "committedCount",
   "count",
+  "excludedTradeCount",
   "financialItemCount",
   "holdingGridCount",
   "holdingPageCount",

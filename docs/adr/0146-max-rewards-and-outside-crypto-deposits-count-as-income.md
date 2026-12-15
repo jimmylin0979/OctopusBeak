@@ -22,7 +22,7 @@ A sync upserts each statement by its own id, so the log holds the latest copy an
 
 **A crypto deposit that is the person's own transfer does not count.** It is their own transfer when it matches one outflow from another imported investment account, and that match is unique. The outflow must be:
 
-- a `corporate_action_out` of the same coin, from a source other than MaiCoin, which is Binance today;
+- a `corporate_action_out` of the same coin, from a source other than MaiCoin, which is Binance today (and, since [ADR 0180](./0180-bitfinex-collects-three-wallets-and-a-spot-only-trade-history.md), Bitfinex, whose wallet transfer legs are left out);
 - dated at most `CASH_FLOW_TRANSFER_WINDOW_DAYS` (3) days from the deposit;
 - at least the received quantity, and at most 1% more, to cover a network fee.
 

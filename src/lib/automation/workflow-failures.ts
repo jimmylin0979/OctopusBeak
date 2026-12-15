@@ -15,6 +15,8 @@ export const TYPED_WORKFLOW_ERROR_CODES = [
   "device-registration-required",
   "provider-protocol-outdated",
   "external-prerequisite-unavailable",
+  "api-key-permission-refused",
+  "provider-service-unavailable",
   "source-collection-failed",
   "canonical-commit-failed",
   "canonical-reset-required",
@@ -59,6 +61,8 @@ export const WORKFLOW_FAILURE_USER_ACTIONS = {
   "device-registration-required": "register-device",
   "provider-protocol-outdated": "update-app",
   "external-prerequisite-unavailable": null,
+  "api-key-permission-refused": null,
+  "provider-service-unavailable": null,
   "source-collection-failed": null,
   "canonical-commit-failed": null,
   "canonical-reset-required": "delete-financial-data",
@@ -87,6 +91,8 @@ export const WORKFLOW_FAILURE_ENDS_RUN = {
   "device-registration-required": true,
   "provider-protocol-outdated": true,
   "external-prerequisite-unavailable": true,
+  "api-key-permission-refused": true,
+  "provider-service-unavailable": true,
   "source-collection-failed": false,
   "canonical-commit-failed": true,
   "canonical-reset-required": true,
@@ -176,6 +182,15 @@ const explanations = {
     zh: "這個來源需要的電腦元件尚未安裝或無法使用，同步已停止。請依提醒安裝官方元件後重新執行。",
     en: "A component this source needs on this computer is missing or unusable, so the run stopped. Install the official component as the notice describes, then run it again.",
   },
+  // ADR 0180: only the Bitfinex source raises these two.
+  "api-key-permission-refused": {
+    zh: "這組 API 金鑰的權限不符，同步已停止。請改用唯讀金鑰：只開啟「帳戶資訊」、「帳戶紀錄」與「錢包」的讀取權限，所有寫入權限保持關閉。",
+    en: "This API key's permissions do not fit, so the run stopped. Use a read-only key: enable read permission for Account Info, Account History and Wallets, and leave every write permission off.",
+  },
+  "provider-service-unavailable": {
+    zh: "Bitfinex 服務暫時無法使用（請求過於頻繁、維護或中斷）。請稍後再試。",
+    en: "Bitfinex is temporarily unavailable (rate limit, maintenance or outage). Try again later.",
+  },
   "source-collection-failed": {
     zh: "來源資料收集失敗，未完成這次來源的資料驗證。",
     en: "Source collection failed before validation of this collection completed.",
@@ -202,6 +217,8 @@ const explanations = {
 const shortExplanations: Partial<Record<TypedWorkflowErrorCode, Readonly<{ zh: string; en: string }>>> = {
   "source-access-challenged": { zh: "網站安全驗證阻擋登入", en: "Site verification blocked sign-in" },
   "source-unavailable": { zh: "來源網站登入頁不可用", en: "Provider login unavailable" },
+  "api-key-permission-refused": { zh: "API 金鑰權限不符，需改用唯讀金鑰", en: "API key permissions do not fit; use a read-only key" },
+  "provider-service-unavailable": { zh: "Bitfinex 服務暫時無法使用", en: "Bitfinex temporarily unavailable" },
 };
 
 /** A Failure code's short words, falling back to its full explanation. */

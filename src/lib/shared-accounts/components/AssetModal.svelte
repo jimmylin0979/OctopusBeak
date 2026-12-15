@@ -10,7 +10,7 @@
     formatPositionReturn,
     positionPrice,
     positionReturnTenths,
-    positionShares,
+    positionShares, sortPositions,
     positionsCsv,
     recentDividends,
   } from "$lib/shared-accounts/position-summary.ts";
@@ -27,7 +27,7 @@
   export let twdValue: number | null = null;
 
   // Largest holdings first; awaiting valuations follow.
-  $: sortedRows = [...rows].sort((left, right) => (right.value ?? -1) - (left.value ?? -1));
+  $: sortedRows = sortPositions(rows);
   $: shares = positionShares(rows);
   $: today = $localDate;
   $: dividends = recentDividends(transactions, today, $systemTimezone);

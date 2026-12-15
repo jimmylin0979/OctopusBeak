@@ -238,6 +238,15 @@ const TAXONOMY_SEED_MIGRATIONS = [{
       ) AS route(route_id, scope_key, producer_id, producer_version, origin_policy)
      CROSS JOIN (SELECT GREATEST(COALESCE(MAX(commit_sequence), 0) + 1, 2) AS sequence FROM canonical_commits) AS next_commit
     ON CONFLICT DO NOTHING;`,
+}, {
+  // ADR 0180: the Bitfinex investment Kind route. A new step, because an applied step never runs again.
+  id: "taxonomy-bitfinex-investment-route-v1",
+  sql: `INSERT INTO automatic_enrichment_authority_routes(
+      route_id, subject_kind, field_name, scope_kind, scope_key, producer_id, producer_version,
+      origin_policy, taxonomy_id, taxonomy_version, valid_from_commit_sequence, valid_to_commit_sequence
+    ) VALUES
+      ('bitfinex/investment/event-kind-enrichment/v1/kind', 'transaction', 'kind', 'source_stream', 'bitfinex/investment', 'account-event/kind-enrichment', 'v1', 'derived', 'transaction-taxonomy', 'v1', 1, NULL)
+    ON CONFLICT DO NOTHING;`,
 }] as const;
 
 export function applyPgliteTaxonomySeed(store: PGliteStore): Promise<void> {

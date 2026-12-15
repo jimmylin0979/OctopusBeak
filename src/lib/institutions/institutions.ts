@@ -14,6 +14,7 @@ import { PREVIEW_SOURCE_INSTITUTIONS } from "../preview-sources/source-id.ts";
 const PLATFORM_ROWS = [
   { key: "maicoin", zhTW: "MaiCoin", en: "MaiCoin" },
   { key: "binance", zhTW: "幣安 Binance", en: "Binance" },
+  { key: "bitfinex", zhTW: "Bitfinex", en: "Bitfinex" },
   { key: "einvoice", zhTW: "電子發票", en: "E-Invoice" },
 ] as const;
 
@@ -103,6 +104,7 @@ const SOURCE_INSTITUTIONS: Readonly<Record<string, SourceInstitution>> = {
   einvoice: direct("einvoice"),
   maicoin: direct("maicoin"),
   binance: direct("binance"),
+  bitfinex: direct("bitfinex"),
   tdcc: { kind: "intermediary", logo: "tdcc", investmentStreams: { investment: "securities", [TDCC_FUND_STREAM]: "fund" } },
 };
 
@@ -135,6 +137,7 @@ export const INSTITUTION_KEYS = [
   "einvoice",
   "maicoin",
   "binance",
+  "bitfinex",
 ] as const satisfies readonly InstitutionKey[];
 
 export type LogoInstitutionKey = (typeof INSTITUTION_KEYS)[number];

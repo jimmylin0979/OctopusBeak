@@ -167,3 +167,18 @@ test("the range bounds entries and points; today shows only when the range reach
   assert.equal(history.points.at(-1)?.day, "2026-09-30");
   assert.equal(history.points.at(-1)?.balance, 950);
 });
+
+test("a snapshot history keeps an asset account's sign and leaves a liability's as before", () => {
+  const points = (row: AccountRowDto, values: number[], side: "assets" | "liabilities") => buildBalanceHistory({
+    account: row,
+    transactions: [],
+    dailyHistory: values.map((value, index) => snapshot(`2026-10-0${index + 1}`, value, side)),
+    currency: "TWD",
+    range: { start: "2026-10-01", end: today },
+    today,
+    timeZone: TZ,
+  }).points.map((point) => point.balance);
+  assert.deepEqual(points(account("crypto", -1600), [200, -1600], "assets"), [200, -1600], "a borrowed margin account");
+  assert.deepEqual(points(account("brokerage", 900), [800, 900], "assets"), [800, 900]);
+  assert.deepEqual(points(account("loan", 500), [700, -500], "liabilities"), [700, 500]);
+});

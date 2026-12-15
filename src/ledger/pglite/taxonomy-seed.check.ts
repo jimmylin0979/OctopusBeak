@@ -215,3 +215,21 @@ test("a store with no commits, installed before bank v5 and Cathay v2, hands the
     await store.close();
   }
 });
+
+test("a store installed before the Bitfinex source gains its Kind route on open", async () => {
+  const database = await createTestPGlite("ledger");
+  const store = await installFinancialStore(database);
+  try {
+    await database.exec(`
+      ALTER TABLE automatic_enrichment_authority_routes DISABLE TRIGGER USER;
+      DELETE FROM automatic_enrichment_authority_routes WHERE scope_key = 'bitfinex/investment';
+      ALTER TABLE automatic_enrichment_authority_routes ENABLE TRIGGER USER;
+      DELETE FROM pglite_operational_migrations WHERE migration_key = 'taxonomy-bitfinex-investment-route-v1';`);
+    await installFinancialStore(database);
+    const routes = await store.query<{ route_id: string }>(
+      "SELECT route_id FROM automatic_enrichment_authority_routes WHERE scope_key = 'bitfinex/investment'");
+    assert.deepEqual(routes.rows, [{ route_id: "bitfinex/investment/event-kind-enrichment/v1/kind" }]);
+  } finally {
+    await store.close();
+  }
+});

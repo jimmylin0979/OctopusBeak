@@ -205,6 +205,9 @@ const en = {
     "Brokerage account": "Brokerage account",
     "Investment account": "Investment account",
     Account: "Account",
+    Exchange: "Exchange",
+    Margin: "Margin",
+    Funding: "Funding",
   },
   unidentifiedAccount: (ordinal: number) => `Account ${ordinal}`,
 };
@@ -409,6 +412,9 @@ const zh: typeof en = {
     "Brokerage account": "證券帳戶",
     "Investment account": "投資帳戶",
     Account: "帳戶",
+    Exchange: "現貨",
+    Margin: "保證金",
+    Funding: "放貸",
   },
   unidentifiedAccount: (ordinal: number) => `帳戶 ${ordinal}`,
 };

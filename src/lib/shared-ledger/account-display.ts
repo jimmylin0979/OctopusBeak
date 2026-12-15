@@ -2,6 +2,7 @@ import {
   institutionNames,
   type InstitutionKey,
 } from "../institutions/institutions.ts";
+import type { BitfinexWallet } from "../../ledger/canonical/bitfinex-holding-sign.ts";
 
 export type AccountDisplayAccountType =
   | "depository"
@@ -23,6 +24,8 @@ export type AccountDisplayInput = Readonly<{
   accountType: AccountDisplayAccountType;
   investmentSubtype?: string | null;
   currency?: string | null;
+  /** ADR 0180: a Bitfinex account is one wallet, which names it instead of a product and ordinal. */
+  bitfinexWallet?: BitfinexWallet;
 }>;
 
 export type AccountDisplay = Readonly<{
@@ -75,7 +78,14 @@ export function buildAccountDisplayMap(
   return result;
 }
 
-export function productLabel(account: Pick<AccountDisplayInput, "integrationNamespace" | "stream" | "accountType" | "investmentSubtype">): string {
+const BITFINEX_WALLET_PRODUCTS: Readonly<Record<BitfinexWallet, string>> = {
+  exchange: "Exchange",
+  margin: "Margin",
+  funding: "Funding",
+};
+
+export function productLabel(account: Pick<AccountDisplayInput, "integrationNamespace" | "stream" | "accountType" | "investmentSubtype" | "bitfinexWallet">): string {
+  if (account.bitfinexWallet) return BITFINEX_WALLET_PRODUCTS[account.bitfinexWallet];
   const stream = account.stream.trim().toLowerCase();
   if (stream.includes("foreign")) return "Foreign currency account";
   if (stream.includes("credit")) return "Credit card account";
@@ -103,6 +113,9 @@ function formatAccountDisplay(
   const institution = INSTITUTION_NAMES[account.institutionKey];
   const product = productLabel(account);
   const identifier = displayableAccountIdentifier(account);
+  // Only a second connection's same wallet needs an ordinal beside its name.
+  if (!identifier && account.bitfinexWallet && duplicateCount === 1)
+    return { label: `${institution} · ${product}`, institution, product };
   if (!identifier) {
     return {
       label: `${institution} · ${product} · Account ${ordinal}`,

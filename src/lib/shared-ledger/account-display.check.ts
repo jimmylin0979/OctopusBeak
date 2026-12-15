@@ -227,3 +227,27 @@ test("a covered Intermediary-source account leaves its direct-source twin's labe
   assert.equal(alone?.label, "Taipei Fubon Bank · Bank account · 00112233");
   assert.equal(withCovered.get("fubon-via-tdcc")?.label, "Taipei Fubon Bank · Bank account · 00112233");
 });
+
+test("a Bitfinex account is named by its wallet, and no other source changes", () => {
+  const account = (accountId: string, integrationNamespace: "bitfinex" | "binance", bitfinexWallet?: "exchange" | "margin") => ({
+    accountId,
+    integrationNamespace,
+    institutionKey: integrationNamespace,
+    stream: "investment",
+    accountNo: null,
+    accountType: "investment" as const,
+    investmentSubtype: "crypto_exchange",
+    ...(bitfinexWallet ? { bitfinexWallet } : {}),
+  });
+  const displays = buildAccountDisplayMap([
+    account("a", "bitfinex", "exchange"), account("b", "bitfinex", "margin"), account("c", "bitfinex", "margin"),
+    account("d", "binance"), account("e", "binance"),
+  ]);
+  assert.deepEqual(["a", "b", "c", "d", "e"].map((id) => displays.get(id)!.label), [
+    "Bitfinex · Exchange",
+    "Bitfinex · Margin · Account 1",
+    "Bitfinex · Margin · Account 2",
+    "Binance · Crypto account · Account 1",
+    "Binance · Crypto account · Account 2",
+  ]);
+});

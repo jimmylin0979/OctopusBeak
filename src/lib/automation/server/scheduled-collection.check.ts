@@ -29,6 +29,8 @@ const expectedUserActions: Record<TypedWorkflowErrorCode, UserAction | null> = {
   "device-registration-required": "register-device",
   "provider-protocol-outdated": "update-app",
   "external-prerequisite-unavailable": null,
+  "api-key-permission-refused": null,
+  "provider-service-unavailable": null,
   "source-collection-failed": null,
   "canonical-commit-failed": null,
   "canonical-reset-required": "delete-financial-data",

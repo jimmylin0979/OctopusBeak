@@ -486,6 +486,15 @@ const registrations: readonly CanonicalSourceRouteRegistration[] = ([
     nonIsoFinancialDenominations: ["USDT", "FDUSD", "USDC"],
   },
   {
+    routeKey: "bitfinex/investment/canonical-v1",
+    integrationNamespace: "bitfinex",
+    stream: "investment",
+    contractVersions: ["bitfinex/investment/canonical-v1"],
+    ruleCombinations: [sameRuleTuple("bitfinex/investment/canonical-v1", "bitfinex/investment/canonical-v1")],
+    // The quote currencies of Bitfinex's listed and delisted spot pairs that are not three letters (ADR 0180).
+    nonIsoFinancialDenominations: ["USDT", "XAUT", "TESTUSD", "TESTUSDT", "CNHT", "MXNT", "EURQ", "EURR", "USDQ", "USDR"],
+  },
+  {
     routeKey: TDCC_INVESTMENT_ROUTE,
     integrationNamespace: TDCC_NAMESPACE,
     stream: "investment",

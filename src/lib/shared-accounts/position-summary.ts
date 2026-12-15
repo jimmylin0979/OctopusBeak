@@ -13,8 +13,13 @@ function units(row: AssetPositionDto): number | null {
 /** Value per unit; the canonical position carries no quoted price of its own. */
 export function positionPrice(row: AssetPositionDto): number | null {
   const held = units(row);
-  if (row.value === null || held === null || held <= 0) return null;
+  if (row.value === null || held === null || held === 0) return null;
   return row.value / held;
+}
+
+/** Largest value first, borrowed holdings below the positive ones; those awaiting a valuation come last. */
+export function sortPositions(rows: readonly AssetPositionDto[]): AssetPositionDto[] {
+  return [...rows].sort((left, right) => (right.value ?? -Number.MAX_VALUE) - (left.value ?? -Number.MAX_VALUE));
 }
 
 /**

@@ -1,5 +1,5 @@
 import type { CashFlowTransaction } from "./cash-flow-inclusion.ts";
-import { compareExact, sameCurrency } from "../../lib/shared-money/exact-money.ts";
+import { compareExact, isZeroExact, sameCurrency } from "../../lib/shared-money/exact-money.ts";
 import { cashFlowDirection } from "../../lib/cash-flow/model.ts";
 
 /**
@@ -104,6 +104,8 @@ export function cashFlowTransferRefusal(
 ): CashFlowTransferRefusal | null {
   const invalidity = cashFlowTransferInvalidity(outflow, inflow);
   if (invalidity !== null) return invalidity;
+  // Two zero amounts move no cash, as in an exchange's transfer between its own wallets (ADR 0180).
+  if (reach === "candidate" && isZeroExact(outflow.amount) && isZeroExact(inflow.amount)) return "amount";
   if (reach === "candidate" && isCurrencyExchange(outflow, inflow) && !outflow.exchangeLabel && !inflow.exchangeLabel) return "exchange_label";
   if (reach === "candidate" && dayGap(outflow.date, inflow.date) > CASH_FLOW_TRANSFER_WINDOW_DAYS) return "too_far";
   const pair = { outflowTransactionId: outflow.transactionId, inflowTransactionId: inflow.transactionId };

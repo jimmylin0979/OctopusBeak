@@ -2,6 +2,8 @@
 
 Status: accepted
 
+Accepted amendment: [ADR 0180](./0180-bitfinex-collects-three-wallets-and-a-spot-only-trade-history.md) proposes no candidate between two zero amounts, such as the two legs of an exchange's transfer between its own wallets. The person may still pair them by hand, and a stored link still applies.
+
 Accepted amendment: [ADR 0170](./0170-a-confirmed-card-bill-payment-link-excludes-its-fallback-side.md) lets a confirmed link between a deposit account and a credit-card account exclude its fallback side when the other side carries an evidence-backed `payment.credit_card`, and links competing evidence-backed sides by their closest reported times.
 
 Accepted amendment: [ADR 0173](./0173-fubon-and-hncb-labels-and-bill-payments-in-spending.md) makes a bank rule's `payment.bill` weak like a keyword transfer, because a 繳費 label also covers a card bill.

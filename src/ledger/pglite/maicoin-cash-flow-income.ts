@@ -43,6 +43,22 @@ const COUNTED_REVISION_SQL = `revision.posting_status = 'posted'
    AND revision.economic_status = 'normal'
    AND revision.administrative_state = 'active'`;
 
+/**
+ * ADR 0180: a transfer between Bitfinex wallets never left the exchange. Its
+ * two legs are not paired when stored, so an outflow is one when another
+ * Bitfinex wallet received the same quantity of the coin that day.
+ */
+const BITFINEX_TRANSFER_LEG_SQL = `(security.source_id = 'bitfinex' AND EXISTS (
+   SELECT 1 FROM investment_transactions received
+     JOIN investment_securities received_security ON received_security.security_id = received.security_id
+    WHERE received_security.source_id = 'bitfinex'
+      AND received.action = 'corporate_action_in'
+      AND received.account_id <> investment.account_id
+      AND upper(received_security.producer_security_id) = upper(security.producer_security_id)
+      AND received.quantity_coefficient = investment.quantity_coefficient
+      AND received.quantity_scale = investment.quantity_scale
+      AND received.effective_on = investment.effective_on))`;
+
 function shiftDate(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
@@ -85,6 +101,7 @@ export async function readMaicoinCashFlowIncome(reader: PGliteSpendingReader, tr
         AND investment.action = 'corporate_action_out'
         AND upper(security.producer_security_id) = ANY(?::text[])
         AND investment.effective_on BETWEEN ? AND ?
+        AND NOT ${BITFINEX_TRANSFER_LEG_SQL}
         AND ${COUNTED_REVISION_SQL}`,
     [coins, outflowsFrom, outflowsThrough],
   )).map(coinMove);

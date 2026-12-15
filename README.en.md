@@ -85,6 +85,7 @@ The app remembers onboarding progress, so you can quit and continue later. You c
 | E-Invoice | Personal invoices and purchased items |
 | MAX / MaiCoin | Crypto balances and statement rows |
 | Binance | Spot and funding balances, deposits, withdrawals and transfers, trades in the pairs of observed assets |
+| Bitfinex | Exchange, margin and funding wallet balances, deposits, withdrawals and wallet transfers, spot trades |
 | TDCC e-Passbook | Securities, funds, settlement accounts |
 
 Foreign-currency transaction details are currently supported for SinoPac, Yuanta, Cathay, and LINE Bank.

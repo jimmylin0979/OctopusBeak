@@ -22,6 +22,7 @@ import { TDCC_NAMESPACE } from "../canonical/tdcc-settlement-contract.ts";
 import type { TdccAdmittedFundAccount } from "../canonical/tdcc-investment-admission.ts";
 import { isInstitutionKey } from "../../lib/institutions/institutions.ts";
 import { isCalendarDate } from "../../lib/time/calendar-date.ts";
+import { holdingMayBeNegative, SIGNED_COEFFICIENT } from "../canonical/bitfinex-holding-sign.ts";
 import { canonicalSourceRouteRegistration } from "../canonical/canonical-source-route-registry.ts";
 import type { CanonicalSourceEvidence, CanonicalSourceRecord } from "../canonical/canonical-source-evidence.ts";
 
@@ -48,6 +49,7 @@ const SOURCES: Readonly<Record<InvestmentCaptureInput["sourceId"], readonly { ro
   "yuanta-trade": [{ route: "yuanta-trade/investment/canonical-v1", contract: "yuanta-trade/investment/canonical-v1" }],
   maicoin: [{ route: "maicoin/investment/canonical-v1", contract: "maicoin/investment/canonical-v1" }],
   binance: [{ route: "binance/investment/canonical-v1", contract: "binance/investment/canonical-v1" }],
+  bitfinex: [{ route: "bitfinex/investment/canonical-v1", contract: "bitfinex/investment/canonical-v1" }],
   tdcc: [
     { route: TDCC_INVESTMENT_ROUTE, contract: TDCC_INVESTMENT_CONTRACT },
     { route: TDCC_FUND_ROUTE, contract: TDCC_FUND_CONTRACT },
@@ -73,9 +75,9 @@ function rfc3339(value: string, label: string): void {
   if (!Number.isFinite(Date.parse(value))) fail(`${label} must be RFC3339.`);
 }
 
-function amount(value: Readonly<{ coefficient: string; scale: number }>, label: string): void {
-  if (!/^(?:0|[1-9]\d*)$/u.test(value.coefficient) || !Number.isSafeInteger(value.scale) || value.scale < 0)
-    fail(`${label} must be an exact non-negative amount.`);
+function amount(value: Readonly<{ coefficient: string; scale: number }>, label: string, signed = false): void {
+  if (!(signed ? SIGNED_COEFFICIENT : /^(?:0|[1-9]\d*)$/u).test(value.coefficient) || !Number.isSafeInteger(value.scale) || value.scale < 0)
+    fail(signed ? `${label} must be an exact amount.` : `${label} must be an exact non-negative amount.`);
 }
 
 function stableJson(value: unknown): string {
@@ -418,8 +420,8 @@ function validateCapture(capture: InvestmentCaptureInput): void {
     sourceRecords.add(holding.sourceRecordKey);
     if (!securities.has(holding.securityKey) || (!holding.quantity && !holding.valuation) || holding.effectiveOn !== capture.scope.effectiveOn || Date.parse(holding.observedAt) !== Date.parse(capture.observedAt) || holding.effectiveTimeEvidence.kind !== "source-reported-as-of" || holding.effectiveTimeEvidence.sourceRecordKey !== holding.sourceRecordKey || holding.effectiveTimeEvidence.value !== holding.effectiveOn || holding.effectiveTimeEvidence.contractVersion !== capture.contractVersion)
       fail("Investment holding evidence is incomplete.");
-    if (holding.quantity) amount(holding.quantity, "Investment holding quantity");
-    if (holding.valuation) amount(holding.valuation, "Investment holding valuation");
+    if (holding.quantity) amount(holding.quantity, "Investment holding quantity", holdingMayBeNegative(capture));
+    if (holding.valuation) amount(holding.valuation, "Investment holding valuation", holdingMayBeNegative(capture));
     if (holding.cost) amount(holding.cost, "Investment holding cost");
     if (holding.correction) {
       requireToken(holding.correction.ofMeasurementKey, "Investment correction target");
