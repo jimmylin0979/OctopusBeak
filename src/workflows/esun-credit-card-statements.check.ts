@@ -705,6 +705,57 @@ assert.doesNotMatch(
   "canonical E.SUN capture must retain only safe card keys and opaque identity",
 );
 
+test("an overpaid E.SUN cycle keeps its negative 本期應繳總金額 through admission and commit", async () => {
+  // A cycle whose payments exceeded its charges: E.SUN reports a credit balance as a negative total.
+  const bill = (billDate: string, dueDate: string, total: number) => issuerSummaryFromBillResponse({ body: {
+    rtnCode: "S", billInfo: {
+      billDate, paymentDueDate: dueDate,
+      billTotalInfoList: [{ billTotalCurrency: "TWD", billTotalAmount: total }],
+      minimumPaymentInfoList: [{ minimumPaymentCurrency: "TWD", minimumPaymentAmount: 0 }],
+    },
+  } });
+  const overpaid = buildEsunSettledPeriodsFromIssuerSummaries([
+    bill("20260630", "20260720", 100),
+    bill("20260731", "20260820", -321.5),
+  ]);
+  assert.equal(overpaid[0]?.balance, "-321.5");
+  const build = (balance: string, captureId: string) => buildEsunCanonicalCreditCardCapture({
+    startDate: "2025/08/26",
+    endDate: "2026/08/26",
+    identity,
+    statementRows: [billedRow],
+    unbilledRows: [unbilledRow],
+    grid: timelineGrid,
+    capture: { ...completeCapture, captureId },
+    instrumentFingerprintSecret: managedSecret,
+    settledPeriods: [{ ...overpaid[0]!, balance }],
+  });
+  const capture = build("-321.5", "capture-esun-overpaid-check");
+  assert(capture);
+  assert.deepEqual(capture.statements[0]?.balance, { coefficient: "-3215", scale: 1 });
+  assert.notEqual(
+    capture.statements[0]?.revisionKey,
+    build("321.5", "capture-esun-overpaid-sign-check")?.statements[0]?.revisionKey,
+    "a credit balance and an amount due of the same size are different statement revisions",
+  );
+  assert.throws(() => build("--1", "capture-esun-malformed-check"), /Statement balance/u);
+  const database = await createTestPGlite("ledger");
+  const store = new PGliteStore(database);
+  try {
+    const result = await commitPGliteCanonicalCreditCardCapture(store, creditCardCommandRequestFromCanonicalCapture(
+      esunCanonicalSpineCapture(capture),
+      esunNeutralCreditCardCapture(capture),
+    ));
+    assert.equal(result.statementCount, 1);
+    const stored = await store.query<{ balance_coefficient: string; balance_scale: string | number }>(
+      "SELECT balance_coefficient, balance_scale FROM canonical_credit_card_statement_revisions",
+    );
+    assert.deepEqual(stored.rows.map((row) => [row.balance_coefficient, Number(row.balance_scale)]), [["-3215", 1]]);
+  } finally {
+    await store.close();
+  }
+});
+
 test("rolling query range does not become a transaction statement period", () => {
   const billedGridRow = { ...billedRow, issuerStatementPeriod: undefined };
   const unbilledGridRow = { ...unbilledRow, issuerStatementPeriod: undefined };
