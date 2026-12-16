@@ -4,6 +4,10 @@ Accepted amendment: [ADR 0038](./0038-invoice-item-categories-and-purchase-categ
 
 Accepted amendment: [ADR 0024](./0024-purchase-basis-spending-and-report-deduplication.md) governs purchase-basis Spending and traceable one-to-one report deduplication, including explicit user confirmation. It supersedes conflicting report-level exclusions below without relaxing canonical identity, source admission, financial-fact immutability, or exact transaction-allocation requirements.
 
+Accepted amendment: [ADR 0173](./0173-fubon-and-hncb-labels-and-bill-payments-in-spending.md) records that `payment.bill` counts in Spending, because a bill is real consumption. It corrects the evidence-ordered fallbacks amendment below, whose wording implied bill payments stay out of Spending.
+
+Accepted amendment: [ADR 0174](./0174-a-new-producer-version-takes-over-its-routes-at-the-next-commit.md) replaces a producer version whose published compatibility rows cannot declare what it writes, and hands its routes to the new version at the store's next commit.
+
 
 Status: accepted
 

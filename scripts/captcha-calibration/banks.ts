@@ -1,8 +1,34 @@
 import { randomUUID } from "node:crypto";
-import type { BrowserContextOptions } from "playwright";
-import type { CaptchaImagePreprocessingMode, ChallengeCharacterSet } from "../../src/lib/automation/human-assistance.ts";
+import type { BrowserContextOptions, Locator } from "playwright";
+import {
+  FUBON_CAPTCHA_IMAGE_SELECTOR,
+  FUBON_CAPTCHA_NATURAL_HEIGHT,
+  FUBON_CAPTCHA_NATURAL_WIDTH,
+} from "../../src/lib/automation/fubon-captcha.ts";
+import {
+  HNCB_CAPTCHA_IMAGE_SELECTOR,
+  HNCB_CAPTCHA_NATURAL_HEIGHT,
+  HNCB_CAPTCHA_NATURAL_WIDTH,
+} from "../../src/lib/automation/hncb-captcha.ts";
+import type { ChallengeCharacterSet } from "../../src/lib/automation/human-assistance.ts";
+import {
+  POST_CAPTCHA_IMAGE_SELECTOR,
+  POST_CAPTCHA_NATURAL_HEIGHT,
+  POST_CAPTCHA_NATURAL_WIDTH,
+} from "../../src/lib/automation/post-captcha.ts";
+import {
+  SINOPAC_CAPTCHA_IMAGE_SELECTOR,
+  SINOPAC_CAPTCHA_NATURAL_HEIGHT,
+  SINOPAC_CAPTCHA_NATURAL_WIDTH,
+} from "../../src/lib/automation/sinopac-captcha.ts";
 import { strictSourceText } from "../../src/lib/automation/source-text.ts";
 import type { WorkflowBrowserPort } from "../../src/lib/automation/workflow-executor.ts";
+import {
+  YUANTA_BANK_CAPTCHA_IMAGE_SELECTOR,
+  YUANTA_BANK_CAPTCHA_NATURAL_HEIGHT,
+  YUANTA_BANK_CAPTCHA_NATURAL_WIDTH,
+  YUANTA_BANK_MAIN_FRAME_NAME,
+} from "../../src/lib/automation/yuanta-captcha.ts";
 import { createFeibSource } from "../../src/lib/preview-sources/feib-source.ts";
 import { createFirstbankSource } from "../../src/lib/preview-sources/firstbank-source.ts";
 import { createKgibankSource } from "../../src/lib/preview-sources/kgibank-source.ts";
@@ -15,8 +41,14 @@ import type { PreviewCaptchaChallenge, PreviewCaptchaSolver } from "../../src/li
 import { taishinBrowserSession } from "../../src/lib/preview-sources/taishin-login-form.ts";
 import { TAISHIN_PREVIEW_SOURCE } from "../../src/lib/preview-sources/taishin-source.ts";
 import type { PreviewWorkflowContext } from "../../src/lib/preview-sources/workflow.ts";
+import { frameScope } from "../../src/workflows/frame-scope.ts";
+import { openFubonLoginForm, prepareFubonLoginDocument } from "../../src/workflows/fubon-auth.ts";
+import { HNCB_ENTRY_URL } from "../../src/workflows/hncb-statements.ts";
+import { POST_HOME_URL } from "../../src/workflows/post-statements.ts";
+import { SINOPAC_LOGIN_URL } from "../../src/workflows/sinopac-statements.ts";
+import { YUANTA_ENTRY_URL } from "../../src/workflows/yuanta-auth.ts";
 
-export const CALIBRATION_BANKS = ["mega", "taishin", "rakuten", "kgibank", "firstbank", "obank", "feib"] as const;
+export const CALIBRATION_BANKS = ["mega", "taishin", "rakuten", "kgibank", "firstbank", "obank", "feib", "yuantabank", "fubon", "sinopac", "hncb", "post"] as const;
 export type CalibrationBank = typeof CALIBRATION_BANKS[number];
 
 export function isCalibrationBank(value: string): value is CalibrationBank {
@@ -41,8 +73,6 @@ export type CalibrationBankSpec = Readonly<{
   declaredLength?: DeclaredLength;
   method: CaptureMethod;
   contextOptions?: BrowserContextOptions;
-  /** The preprocessing shown beside the raw image on the labelling page. */
-  preprocessing?: readonly CaptchaImagePreprocessingMode[];
   denyRules: readonly DenyRule[];
   capture(browser: WorkflowBrowserPort, signal: AbortSignal): Promise<CapturedChallenge>;
 }>;
@@ -131,6 +161,100 @@ async function captureObank(browser: WorkflowBrowserPort, signal: AbortSignal): 
   return captureThroughSource((options) => createObankSource({ ...options, http: browserHttp }), inertBrowser, signal);
 }
 
+const CAPTCHA_IMAGE_LOAD_WAIT_MS = 5_000;
+
+/** Reads the pixels the way the production source owner does (inspectCaptchaImageSource), so the corpus holds what the solver sees. */
+async function loadedImagePng(node: SVGElement | HTMLElement, waitMs: number) {
+  if (!(node instanceof HTMLImageElement)) return null;
+  // A page can show the image before assigning its source; decode() rejects at once then, so wait for pixels instead.
+  const deadline = Date.now() + waitMs;
+  while (!(node.complete && node.naturalWidth > 0) && Date.now() < deadline) await new Promise((resolve) => { setTimeout(resolve, 50); });
+  if (!node.complete || node.naturalWidth === 0 || node.naturalHeight === 0) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = node.naturalWidth;
+  canvas.height = node.naturalHeight;
+  canvas.getContext("2d")!.drawImage(node, 0, 0, node.naturalWidth, node.naturalHeight);
+  return { base64: canvas.toDataURL("image/png").split(",")[1]!, width: node.naturalWidth, height: node.naturalHeight };
+}
+
+type NaturalSize = Readonly<{ width: number; height: number }>;
+
+class UnexpectedCaptchaSizeError extends Error {
+  constructor(bank: string) {
+    super(`The ${bank} CAPTCHA image is not the natural size its production source owner accepts.`);
+    this.name = "UnexpectedCaptchaSizeError";
+  }
+}
+
+/** The image at its natural size; a size other than the one its source owner declares fails, as it does in production. */
+async function naturalSizePng(image: Locator, bank: string, signal: AbortSignal, declared?: NaturalSize): Promise<Buffer> {
+  await image.waitFor({ signal });
+  const png = await image.evaluate(loadedImagePng, CAPTCHA_IMAGE_LOAD_WAIT_MS, { signal });
+  if (!png) throw new Error(`The ${bank} CAPTCHA image did not load.`);
+  if (declared && (png.width !== declared.width || png.height !== declared.height)) throw new UnexpectedCaptchaSizeError(bank);
+  return Buffer.from(png.base64, "base64");
+}
+
+async function captureYuantaBank(browser: WorkflowBrowserPort, signal: AbortSignal): Promise<CapturedChallenge> {
+  return browser.withPage(async (page) => {
+    await page.goto(YUANTA_ENTRY_URL, { waitUntil: "domcontentloaded", signal });
+    const image = page.frameLocator(`frame[name="${YUANTA_BANK_MAIN_FRAME_NAME}"]`).locator(YUANTA_BANK_CAPTCHA_IMAGE_SELECTOR);
+    const size = { width: YUANTA_BANK_CAPTCHA_NATURAL_WIDTH, height: YUANTA_BANK_CAPTCHA_NATURAL_HEIGHT };
+    return { image: await naturalSizePng(image, "Yuanta Bank", signal, size) };
+  });
+}
+
+/** Opens the login form and waits for it to settle as the workflow does before typing credentials, then reads the image. */
+async function captureFubon(browser: WorkflowBrowserPort, signal: AbortSignal): Promise<CapturedChallenge> {
+  return browser.withPage(async (page) => {
+    const scope = frameScope(page, signal);
+    await openFubonLoginForm(scope);
+    const { frame } = await prepareFubonLoginDocument(scope);
+    const size = { width: FUBON_CAPTCHA_NATURAL_WIDTH, height: FUBON_CAPTCHA_NATURAL_HEIGHT };
+    return { image: await naturalSizePng(frame.locator(FUBON_CAPTCHA_IMAGE_SELECTOR), "Fubon", signal, size) };
+  });
+}
+
+async function captureSinopac(browser: WorkflowBrowserPort, signal: AbortSignal): Promise<CapturedChallenge> {
+  return browser.withPage(async (page) => {
+    await page.goto(SINOPAC_LOGIN_URL, { waitUntil: "domcontentloaded", signal });
+    const size = { width: SINOPAC_CAPTCHA_NATURAL_WIDTH, height: SINOPAC_CAPTCHA_NATURAL_HEIGHT };
+    return { image: await naturalSizePng(page.locator(SINOPAC_CAPTCHA_IMAGE_SELECTOR), "SinoPac", signal, size) };
+  });
+}
+
+async function captureHncb(browser: WorkflowBrowserPort, signal: AbortSignal): Promise<CapturedChallenge> {
+  return browser.withPage(async (page) => {
+    await page.goto(HNCB_ENTRY_URL, { waitUntil: "domcontentloaded", signal });
+    const size = { width: HNCB_CAPTCHA_NATURAL_WIDTH, height: HNCB_CAPTCHA_NATURAL_HEIGHT };
+    return { image: await naturalSizePng(page.locator(HNCB_CAPTCHA_IMAGE_SELECTOR), "HNCB", signal, size) };
+  });
+}
+
+/** The notice the workflow closes before typing covers the image on screen only, so the capture leaves it open. */
+async function capturePost(browser: WorkflowBrowserPort, signal: AbortSignal): Promise<CapturedChallenge> {
+  return browser.withPage(async (page) => {
+    await page.goto(POST_HOME_URL, { waitUntil: "domcontentloaded", signal });
+    const size = { width: POST_CAPTCHA_NATURAL_WIDTH, height: POST_CAPTCHA_NATURAL_HEIGHT };
+    return { image: await naturalSizePng(page.locator(POST_CAPTCHA_IMAGE_SELECTOR).first(), "Chunghwa Post", signal, size) };
+  });
+}
+
+/** The EsoafDispatcher transactions iPost's home page sends before sign-in, as TxnCode and BizCode pairs. */
+const POST_PRE_LOGIN_TRANSACTIONS = [
+  ["I18N", "inquireAll"],
+  ["LOGIN", "getPublicKey"],
+  ["LOGIN", "getHomeAnnouncement"],
+  ["SITEMAP", "inquireInfoConfList"],
+  ["ANNOUNCEMENT", "getAdvertise"],
+  ["ANNOUNCEMENT", "getAnnouncement"],
+  ["CMFPG000", "getServerTime"],
+] as const;
+
+const POST_PRE_LOGIN_TRANSACTION = new RegExp(`^(?![\\s\\S]*"TxnCode":"(?:${
+  POST_PRE_LOGIN_TRANSACTIONS.map(([txn, biz]) => `${txn}","BizCode":"${biz}`).join("|")
+})")`, "u");
+
 export const CALIBRATION_BANK_SPECS: Readonly<Record<CalibrationBank, CalibrationBankSpec>> = {
   mega: {
     id: "mega",
@@ -163,7 +287,6 @@ export const CALIBRATION_BANK_SPECS: Readonly<Record<CalibrationBank, Calibratio
     // rakuten-source CAPTCHA_LENGTH.
     declaredLength: { value: 4, authority: "source" },
     method: "preview-source",
-    preprocessing: ["rakuten-teal-foreground"],
     denyRules: [{ name: "rakuten-login", path: /\/channel-cgn\/CGNOT0001\/login/iu }],
     capture: (browser, signal) => captureThroughSource(createRakutenSource, browser, signal),
   },
@@ -174,7 +297,6 @@ export const CALIBRATION_BANK_SPECS: Readonly<Record<CalibrationBank, Calibratio
     // kgibank-login-form CAPTCHA_LENGTH.
     declaredLength: { value: 6, authority: "source" },
     method: "preview-source",
-    preprocessing: ["kgibank-dark-foreground"],
     denyRules: [{ name: "kgibank-login", method: "POST", path: /\/gateway\/prod-oidc\/connect\/token$/u }],
     capture: (browser, signal) => captureThroughSource(createKgibankSource, browser, signal),
   },
@@ -185,7 +307,6 @@ export const CALIBRATION_BANK_SPECS: Readonly<Record<CalibrationBank, Calibratio
     // firstbank-source CAPTCHA_LENGTH.
     declaredLength: { value: 4, authority: "source" },
     method: "preview-source",
-    preprocessing: ["firstbank-dark-foreground"],
     denyRules: [{ name: "firstbank-login", method: "POST", path: /\/NetBank\/login\.html$/iu }],
     capture: (browser, signal) => captureThroughSource(createFirstbankSource, browser, signal),
   },
@@ -211,5 +332,77 @@ export const CALIBRATION_BANK_SPECS: Readonly<Record<CalibrationBank, Calibratio
     method: "preview-source",
     denyRules: [{ name: "feib-login", method: "POST", path: /^\/netbank\/servlet\/TrxDispatcher$/u, body: /(?:^|&)state=login(?:&|$)/u }],
     capture: (browser, signal) => captureThroughSource(createFeibSource, browser, signal),
+  },
+  yuantabank: {
+    id: "yuantabank",
+    displayName: "Yuanta Bank",
+    charset: "digits",
+    // yuantaBankCaptchaAssistanceStage expectedAnswerLength.
+    declaredLength: { value: 6, authority: "source" },
+    method: "calibration-reader",
+    // The page's only POST before sign-in is its announcement lookup; sign-in (tx/login), the AJAX CAPTCHA check
+    // (tx/loginCheck), and the card sign-in (cardctl/*.jsp) are POSTs under /nib/ like any POST seen later.
+    denyRules: [{ name: "yuantabank-nib-post", method: "POST", path: /^\/nib\/(?!tx\/announcementAction$)/u }],
+    capture: captureYuantaBank,
+  },
+  fubon: {
+    id: "fubon",
+    displayName: "Taipei Fubon Bank",
+    charset: "digits",
+    // fubonCaptchaAssistanceStage expectedAnswerLength.
+    declaredLength: { value: 6, authority: "source" },
+    method: "calibration-reader",
+    // Before sign-in the pages post only the login-state check and the header frame's session resume. Sign-in
+    // (action=login) and its user-ID encryption call (ajaxAction=celebrusEncryptUserId) post under /B2C/ like any later POST.
+    denyRules: [
+      { name: "fubon-b2c-post", method: "POST", path: /^\/B2C\/(?!B2CLoginServlet$|common\/ContextFrame\.faces$)/u },
+      { name: "fubon-login-servlet", method: "POST", path: /^\/B2C\/B2CLoginServlet$/u, body: /^(?!action=checkLogin&menuId=[^&]*$)/u },
+      {
+        name: "fubon-context-frame-post",
+        method: "POST",
+        path: /^\/B2C\/common\/ContextFrame\.faces$/u,
+        // A servlet reads the first ajaxAction, so any other ajaxAction value is denied too.
+        body: /^(?![\s\S]*(?:^|&)ajaxAction=doResumeAction(?:&|$))|(?:^|&)ajaxAction=(?!doResumeAction(?:&|$))/u,
+      },
+    ],
+    capture: captureFubon,
+  },
+  sinopac: {
+    id: "sinopac",
+    displayName: "Bank SinoPac",
+    charset: "digits",
+    // sinopacCaptchaAssistanceStage expectedAnswerLength.
+    declaredLength: { value: 6, authority: "source" },
+    method: "calibration-reader",
+    // The page's own POSTs before sign-in go to /Shared/ (menu and adverts) and third-party analytics. Sign-in posts the
+    // form back to /MemberPortal/Member/MMALogin.aspx after sending the credentials and CAPTCHA to /ws/member/login/ws_validatecaptcha.ashx.
+    // ASP.NET matches paths case-insensitively, so the rule does too.
+    denyRules: [{ name: "sinopac-mma-post", method: "POST", path: /^\/(?:MemberPortal|ws|Share)\//iu }],
+    capture: captureSinopac,
+  },
+  hncb: {
+    id: "hncb",
+    displayName: "Hua Nan Commercial Bank",
+    charset: "digits",
+    // hncbCaptchaAssistanceStage expectedAnswerLength.
+    declaredLength: { value: 4, authority: "source" },
+    method: "calibration-reader",
+    // The page's only POST before sign-in is its Login.json lookup; sign-in posts LoginForm to /netbank/servlet/TrxDispatcher.
+    denyRules: [{ name: "hncb-netbank-post", method: "POST", path: /^\/netbank\/(?!pages\/jsp\/Login\/html\/Login\.json$)/u }],
+    capture: captureHncb,
+  },
+  post: {
+    id: "post",
+    displayName: "Chunghwa Post",
+    charset: "digits",
+    // postCaptchaAssistanceStage expectedAnswerLength.
+    declaredLength: { value: 4, authority: "source" },
+    method: "calibration-reader",
+    // Sign-in is the LOGIN/loginInquire transaction, so every other transaction and every other POST under /pst/ is denied.
+    denyRules: [
+      { name: "post-esoaf-transaction", method: "POST", path: /^\/pst\/EsoafDispatcher$/u, body: POST_PRE_LOGIN_TRANSACTION },
+      { name: "post-pst-post", method: "POST", path: /^\/pst\/(?!EsoafDispatcher$)/u },
+    ],
+    capture: capturePost,
   },
 };

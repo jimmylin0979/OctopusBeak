@@ -8,7 +8,7 @@ A separate tool validates the Next Bank audio CAPTCHA: `npm run validate:nextban
 
 ## Run the four steps for a bank
 
-Replace `mega` with `taishin`, `rakuten`, `kgibank`, `firstbank`, `obank`, or `feib` for the other banks.
+Replace `mega` with `taishin`, `rakuten`, `kgibank`, `firstbank`, `obank`, `feib`, `yuantabank`, `fubon`, `sinopac`, `hncb`, or `post` for the other banks. `yuantabank` is the Yuanta Bank ebank login, `fubon` the Taipei Fubon Bank ebank login, `sinopac` the Bank SinoPac MMA login, `hncb` the Hua Nan Commercial Bank personal netbank login, and `post` the Chunghwa Post iPost login. They are Verified source workflows rather than preview sources.
 
 1. Collect the images. The browser window opens on your screen. Add `--headless` to hide it.
 
@@ -16,7 +16,7 @@ Replace `mega` with `taishin`, `rakuten`, `kgibank`, `firstbank`, `obank`, or `f
    npm run calibrate:captcha -- collect mega --allow-live-source
    ```
 
-2. Add OCR suggestions. This step runs Tesseract on your machine.
+2. Add OCR suggestions. This step runs the ddddocr model on your machine. The ddddocr model is a Git LFS file, so run `git lfs pull` first if your checkout has only its pointer.
 
    ```sh
    npm run calibrate:captcha -- prelabel mega
@@ -42,7 +42,7 @@ Replace `mega` with `taishin`, `rakuten`, `kgibank`, `firstbank`, `obank`, or `f
 
 Every subcommand takes `--corpus DIR` to use another corpus directory. `evaluate` also takes `--json` to print the full result as JSON. `--help` prints the usage and exits.
 
-To collect more images, run `collect` again. It appends to the corpus. Run `prelabel` again after it. Prelabel replaces suggestions and keeps your confirmed labels.
+To collect more images, run `collect` again. It appends to the corpus. Run `prelabel` again after it. Prelabel runs every strategy again, replaces each strategy's cached candidate, and keeps your confirmed labels. A cached candidate for a strategy that is no longer in the grid stays.
 
 ## Understand what collect sends
 
@@ -57,13 +57,18 @@ To collect more images, run `collect` again. It appends to the corpus. Run `prel
 | `firstbank` | Preview source page driver | The iBank login page. `page.captchaImage()` takes the `code_verify1.jpg` response bytes and decodes them to PNG. |
 | `obank` | Preview source through guarded browser HTTP | OAuth client credentials, public MobileFirst adapter bootstrap, `emptyLogin`, login-page metadata and audit, then `common/CMN01001/010`. The browser serves an inert same-origin page so the web app cannot redirect during those requests. No credentials are sent. Production retains its Node transport. |
 | `feib` | Preview source page driver | The personal web bank login page (`mainIndex6.jsp`). `page.captchaImage()` waits for the login form and takes the `VerifyCodeServlet` response bytes, decoded to PNG. The deny rule blocks the `TrxDispatcher` POST whose body says `state=login`. |
+| `yuantabank` | Calibration reader | The ebank frameset (`/nib/ibanc.jsp`), its `main` login frame (`/nib/ibanc_b.jsp`), and the `GOTP` JPEG in that frame, all GET requests, and the page's own `tx/announcementAction` POST. The capture waits for the image to load and draws it onto a canvas at its natural size (180×50), as the production solver reads it, so `sourceMediaType` is `image/png`. It does not close the notice popup or touch the form. The deny rule blocks every other POST under `/nib/`, which includes sign-in (`tx/login`), the AJAX CAPTCHA check (`tx/loginCheck`), and the card sign-in (`cardctl/BeforeAX.jsp`). |
+| `fubon` | Calibration reader | The ebank entry (`/B2C/common/Index.faces`), its `frame1` header, and the `PreLogin.faces` login form in `txnFrame`, which the capture opens by activating the header's 登入 link as the workflow does. It waits for the three-field form to settle, then draws the `captchaImage` JPEG at its natural size (158×30). The production source owner accepts only that size, so another size fails the capture. Before sign-in the pages post only the `B2CLoginServlet` login-state check (`action=checkLogin`) and the header's session resume (`ContextFrame.faces` with `ajaxAction=doResumeAction`). The deny rules block every other POST under `/B2C/`, which includes sign-in (`B2CLoginServlet` with `action=login`) and the user-ID encryption call before it (`ajaxAction=celebrusEncryptUserId`). |
+| `sinopac` | Calibration reader | The MMA login page (`/MemberPortal/Member/MMALogin.aspx`). The capture draws the `#imgCode` image (`/Share/OnlineService/ValidateNumber.ashx`, a JPEG) at its natural size (120×40). The production source owner accepts only that size, so another size fails the capture. Before sign-in the page posts only its menu and advert lookups under `/Shared/` and third-party analytics. The deny rule blocks every POST under `/MemberPortal/`, `/ws/`, and `/Share/`. That includes the credential and CAPTCHA check the sign-in button sends first (`/ws/member/login/ws_validatecaptcha.ashx`) and the sign-in postback to `MMALogin.aspx`. |
+| `hncb` | Calibration reader | The personal netbank login page (`/netbank/servlet/TrxDispatcher`, a GET). The capture draws the `#code_Cap` image (`CaptchaImage_2.jsp`, a PNG) at its natural size, 100×50. The production source owner accepts only that size, so another size fails the capture. Before sign-in the page posts only `Login.json`. The deny rule blocks every other POST under `/netbank/`, which includes the sign-in post of `LoginForm` to `TrxDispatcher`. |
+| `post` | Calibration reader | The iPost home page (`/pst/home.html`) and the page's own pre-login `EsoafDispatcher` transactions: `I18N/inquireAll`, `LOGIN/getPublicKey`, `LOGIN/getHomeAnnouncement`, `SITEMAP/inquireInfoConfList`, `ANNOUNCEMENT/getAdvertise`, `ANNOUNCEMENT/getAnnouncement`, and `CMFPG000/getServerTime`. The capture draws the `.codes_img` image (`jcaptcha`, a JPEG) at its natural size, 142×48. It leaves the notice open, because the notice covers the image on screen only. The page assigns the image source after the image appears, so the capture waits for its pixels. The production source owner accepts only that size, so another size fails the capture. The deny rules block every other `EsoafDispatcher` transaction, which includes sign-in (`LOGIN/loginInquire`), and every other POST under `/pst/`. |
 
 Two guards keep `collect` from signing in:
 
-- The preview sources run with a solver that records the image and then throws. The source never reaches its login request. The Taishin capture calls only `form.captcha()`, so it never fills or submits the form.
+- The preview sources run with a solver that records the image and then throws. The source never reaches its login request. The Taishin capture calls only `form.captcha()`, so it never fills or submits the form. The Yuanta Bank, SinoPac, HNCB, and Post captures only load the login page and read the image. The Fubon capture also activates the header's 登入 link, which only opens the login form.
 - Each bank in `scripts/captcha-calibration/banks.ts` lists deny rules for its login requests. The browser aborts any request that matches a rule, and the whole collection stops with an error.
 
-The browser check `scripts/captcha-calibration/collect.check.mjs` runs each bank capture against fake bank hosts. It asserts that no request matches a deny rule or a login path, including O-Bank's `submitCredentials` and authenticated `sendAndReceive` adapter.
+The browser check `scripts/captcha-calibration/collect.check.mjs` runs each bank capture against fake bank hosts. It asserts that no request matches a deny rule or a login path, including O-Bank's `submitCredentials` and authenticated `sendAndReceive` adapter. It also asserts that the Taishin, Yuanta Bank, Fubon, SinoPac, HNCB, and Post deny rules abort a sign-in POST before it leaves the browser, and SinoPac's CAPTCHA check too. The Yuanta Bank and Fubon POSTs come from inside the login frame. The Fubon, SinoPac, HNCB, and Post captures fail on an image of another natural size, as their production source owners do.
 
 ## Stay within the politeness limits
 
@@ -85,7 +90,7 @@ The corpus defaults to `~/OctopusBeakCalibration/<bank>`. The CLI refuses a dire
 
 - A CAPTCHA image is public challenge media. It contains no personal data, and `collect` sends no credentials.
 - Keep the corpus outside the repository. Never commit an image, `labels.json`, or `evaluation.json`.
-- Tesseract may download its English model on first use, as ADR 0013 describes. It stores the model outside the repository.
+- The ddddocr model comes from the repository (`src/lib/automation/server/models/ddddocr/`) and downloads nothing.
 
 ## Label with the keyboard
 
@@ -111,37 +116,36 @@ Mark an image unreadable when you cannot read it with confidence. Evaluate count
 
 `evaluate` uses only confirmed labels and the stored OCR candidates. It does not run OCR again. For each configuration, it calls the production `solveVerificationChallenge` with the cached candidates.
 
-It tries each strategy in `scripts/captcha-calibration/strategies.ts` alone with confidence only. It tries every pair and triple of strategies with confidence only, with agreement only, and with confidence or agreement that rejects conflicts. Thresholds run from 0.50 to 0.95 in steps of 0.05, plus 0.97 and 0.99. Agreement only ignores the threshold, so it appears once with threshold `n/a`.
+It tries each strategy in `scripts/captcha-calibration/strategies.ts` at thresholds from 0.50 to 0.95 in steps of 0.05, plus 0.97 and 0.99. The solver submits an answer only when its confidence reaches the threshold ([ADR 0167](../adr/0167-the-solver-accepts-an-answer-by-confidence-alone.md)).
 
-Rakuten has two foreground strategies: `rakuten-teal-foreground` extracts teal pixels and removes neutral interference; `rakuten-teal-closed` then applies one 3×3 square dilation followed by erosion to the black foreground. Closing fills small holes and gaps while restoring the outer stroke bounds away from the image border. Both require 152×60 input. They are separate candidates, so evaluate can compare the original filtering with closing. Rerun `prelabel rakuten` before `evaluate rakuten` to measure the added strategy on your corpus.
+The grid's one strategy, `rec=ddddocr`, runs ddddocr 1.6.1's `common` model on the raw image, with no preprocessing ([ADR 0165](../adr/0165-the-local-solver-may-run-a-pretrained-captcha-recognizer.md)). It is the solver's only text recognizer ([ADR 0166](../adr/0166-the-local-solver-reads-text-captchas-with-ddddocr-only.md)). The repository keeps that model cut to the blank, the digits, and the ASCII letters, with float16 weights. The [model README](../../src/lib/automation/server/models/ddddocr/README.md) says how it is built. The answer keeps only the bank's charset, and the confidence is the lowest character probability. The declaration prints it as `{ recognizer: "ddddocr" }`.
 
-The grid also includes `pre=rakuten-teal-foreground|split=rakuten-four-slots`. It uses the same teal extraction, chooses cuts near four character slots from the column ink projection, tightly crops each glyph, doubles it, adds a 10px white border, and runs Tesseract's single-character mode. Every glyph must normalize to exactly one character; otherwise the whole strategy returns no answer. The four internal OCR calls constitute one Solve Attempt, not four agreement votes. Unsupported geometry and empty slots fail closed.
-
-This fixed pipeline is declared with `ocrCharacterSegmentation: "rakuten-four-slots"`; it owns its page segmentation and output stage, so those two overrides must be omitted. Rerun `prelabel` after adding a strategy: `evaluate` uses cached candidates and cannot run a missing strategy itself. The Rakuten production family keeps the whole-image/per-character agreement pair validated on held-out images even if a later grid sweep ranks another configuration higher.
-
-The small First Bank and KGI images also have dark text separated from lighter interference. `firstbank-dark-foreground` requires 67×29, keeps luminance ≤64, resizes 4× with the shared interpolation, and adds a 10px white border. `kgibank-dark-foreground` requires 98×25, keeps luminance ≤96, and resizes 3×. `kgibank-dark-padded` uses the same threshold with 4× resizing and a 10px border. These filters threshold before resizing and skip the generic blur, line removal, and component removal. Other dimensions or a combination with another preprocessing mode produce blank output. A preprocessing mode alone does not authorize production submission; the source must use its calibrated family.
+A corpus labelled before may still hold Tesseract candidates, such as `pre=none|psm=single-line`, and `rec=ddddocr-common` or `rec=ddddocr-common-old` candidates. They are not in the grid, so `evaluate` ignores them. It counts a confirmed image whose suggestion has no `rec=ddddocr` candidate as confirmed without OCR suggestions. The label page shows the stored suggestion and its agreement count, so rerun `prelabel` before labelling such a corpus.
 
 - Coverage is accepted images divided by confirmed images.
 - FAR (false-accept rate) is wrong accepted answers divided by accepted images. The output also shows wrong answers divided by all confirmed images.
 - Single strategy exact accuracy counts the images where the strategy read the right answer, at any confidence.
-- The agreement pairs show how often two strategies gave the same answer, and how often that answer was right.
 - Geometry and answer shape show the image sizes, the answer lengths, and the character classes in your labels.
 
 The expected answer length comes from the source when `banks.ts` declares it there. Otherwise it is the most common `maxlength` the page declared, or else the most common length of your labels.
 
-The recommendation is the configuration with the highest coverage among those with a FAR of at most 2% over at least 20 accepted images. Ties go to fewer strategies, then to the higher threshold. With fewer than 20 accepts, a FAR of zero still has a Wilson upper bound above 16%. Evaluate refuses to recommend with fewer than 30 confirmed labels, or when no configuration qualifies, and says which. The recommendation prints:
+The recommendation is the configuration with the highest coverage among those with a FAR of at most 2% over at least 20 accepted images. Ties go to the higher threshold. With fewer than 20 accepts, a FAR of zero still has a Wilson upper bound above 16%. Evaluate refuses to recommend with fewer than 30 confirmed labels, or when no configuration qualifies, and says which. The recommendation prints:
 
-- A TypeScript family declaration with `charset`, `ocrAttemptPlan`, `solveAcceptancePolicy`, `solverConfidenceThreshold`, and `expectedAnswerLength`.
+- A TypeScript family declaration with `charset`, `ocrAttemptPlan`, `solverConfidenceThreshold`, and `expectedAnswerLength`.
 - A separate constant with `geometry` and `answerPattern`.
 - A `CONTEXT.md` family entry.
 - The Wilson 95% upper bound of the FAR. Treat it as the worst rate your sample size cannot rule out.
 
 ## Use the result in phase 2
 
-Phase 2 turns a recommendation into a production solver for one preview source. `TAISHIN_CAPTCHA_FAMILY`, `MEGA_CAPTCHA_FAMILY`, `RAKUTEN_CAPTCHA_FAMILY`, `FIRSTBANK_CAPTCHA_FAMILY`, `KGIBANK_CAPTCHA_FAMILY`, `OBANK_CAPTCHA_FAMILY`, and `FEIB_CAPTCHA_FAMILY` show the result. O-Bank reuses the Rakuten-named teal and four-slot preprocessing, with its own measured acceptance pair.
+Phase 2 turns a recommendation into a production solver for one preview source. `TAISHIN_CAPTCHA_FAMILY`, `MEGA_CAPTCHA_FAMILY`, `RAKUTEN_CAPTCHA_FAMILY`, `FIRSTBANK_CAPTCHA_FAMILY`, `KGIBANK_CAPTCHA_FAMILY`, `OBANK_CAPTCHA_FAMILY`, and `FEIB_CAPTCHA_FAMILY` show the result. Each runs one ddddocr attempt, and [the ddddocr plan record](../research/2026-12-08-ddddocr-bank-plans.md) gives each threshold with its measurements. A `PreviewCaptchaFamily` plan admits only `{ recognizer: "ddddocr" }` attempts.
 
-1. Copy the recommended declaration, or a configuration you choose from the evaluate output, into a `PreviewCaptchaFamily` in `src/lib/preview-sources/preview-captcha.ts`.
+1. Run `evaluate <bank>`. Copy its recommended declaration, or a configuration you choose from its output, into a `PreviewCaptchaFamily` in `src/lib/preview-sources/preview-captcha.ts`.
 2. Add the family entry to `CONTEXT.md`, and record the measured numbers under `docs/research/`.
 3. Pass `calibratedCaptchaSolver(family)` as the source's default `solveCaptcha`, and get the answer through `solveChallengeRound`.
 
 ADR 0039 still applies. A source without a calibrated family must not submit a CAPTCHA answer.
+
+The App's solver runs a ddddocr attempt in a worker thread, off the Electron main thread, and the packaged App ships `models/ddddocr` ([ADR 0165](../adr/0165-the-local-solver-may-run-a-pretrained-captcha-recognizer.md)). A solver built without the recognizer fails every text CAPTCHA attempt ([ADR 0166](../adr/0166-the-local-solver-reads-text-captchas-with-ddddocr-only.md)). A preview source solves inside the workflow worker, so `calibratedCaptchaSolver` starts its own ddddocr worker there.
+
+Yuanta Bank, Fubon, SinoPac, HNCB, and Post are Verified source workflows, so they have no `PreviewCaptchaFamily`. Their solver settings are fields of each workflow's CAPTCHA stage: `yuantaBankCaptchaAssistanceStage` in `src/workflows/yuanta-auth.ts`, `fubonCaptchaAssistanceStage` in `src/workflows/fubon-auth.ts`, `sinopacCaptchaAssistanceStage` in `src/workflows/sinopac-statements.ts`, `hncbCaptchaAssistanceStage` in `src/workflows/hncb-statements.ts`, and `postCaptchaAssistanceStage` in `src/workflows/post-statements.ts`. The fields have the same names as the recommended declaration: `ocrAttemptPlan`, `solverConfidenceThreshold`, and `expectedAnswerLength`. The recommended `geometry` goes into `naturalWidth` and `naturalHeight` of the bank's source owner in `src/lib/automation/server/provider-verification.ts`, as Fubon, SinoPac, HNCB, and Post set theirs, so an image of another size never reaches the solver. The printed family entry calls the bank a preview source. `CONTEXT.md` already has **Yuanta Bank login CAPTCHA**, **Taipei Fubon login CAPTCHA**, **Bank SinoPac login CAPTCHA**, **Hua Nan Bank login CAPTCHA**, and **Chunghwa Post login CAPTCHA** entries. Update the bank's entry instead of adding the printed one.

@@ -74,6 +74,29 @@ test("any bank's currency exchange label moves money between the person's own ac
   assert.equal(deposit("outflow", "網購 · 換匯優惠"), "purchase", "the word elsewhere is not the label");
 });
 
+test("a bank's fee line is a fee even when its label names the transfer it charged for", () => {
+  for (const [description, value] of [
+    ["跨行手續費", "fee.bank"],
+    ["轉帳手續費", "fee.bank"],
+    ["匯款手續費", "fee.bank"],
+    ["電匯手續費 · 0123", "fee.bank"],
+    ["自動轉帳手續費", "fee.bank"],
+    ["跨行服務費", "fee.bank"],
+    ["Debit ACH手續費", "fee.bank"],
+    ["複委託手續費", "fee.investment"],
+  ] as const)
+    assert.equal(deposit("outflow", description), value, description);
+  assert.equal(
+    classifyBankTransactionKind({ ...fubonDeposit, direction: "outflow", description: "跨行手續費" }).value,
+    "fee.bank",
+  );
+});
+
+test("a transfer that waives or notes a fee stays a transfer", () => {
+  for (const description of ["跨行轉帳免手續費", "跨行匯款 · 免手續費", "跨行轉帳 · 手續費", "匯款 · 含手續費15元", "跨行轉帳 含手續費", "跨行轉帳含手續費"])
+    assert.equal(deposit("outflow", description), "transfer.external", description);
+});
+
 test("investment settlement, dividend and deposit interest labels name their Kind", () => {
   for (const [direction, description, value] of [
     ["outflow", "複委託 · 股票", "transfer.investment_contribution"],
@@ -127,4 +150,80 @@ test("a merchant whose name merely holds a fee or interest word stays a purchase
     "測試商店 · 國外交易手續費", "國外交易手續費退回", "", null,
   ])
     assert.equal(classifyCreditCardOutflowKind(description), null, String(description));
+});
+
+const labelKind = (institutionKey: string, direction: "inflow" | "outflow", description: string) =>
+  classifyBankTransactionKind({ institutionKey, stream: "domestic-deposit", direction, description }).value;
+
+test("Fubon's and HNCB's fixed labels give their Kind in the direction the bank writes them (ADR 0173)", () => {
+  for (const [institutionKey, direction, description, value] of [
+    ["fubon", "outflow", "行動跨轉 · 測試收款人", "transfer.external"],
+    ["fubon", "inflow", "ＣＤ轉收 · 0000", "transfer.external"],
+    ["fubon", "inflow", "CD轉收", "transfer.external"],
+    ["fubon", "inflow", "匯入款 · 測試匯款人", "transfer.external"],
+    ["fubon", "outflow", "轉支", "transfer"],
+    ["fubon", "outflow", "繳費 · 測試電信", "payment.bill"],
+    ["hncb", "outflow", "繳 費 · 測試瓦斯", "payment.bill"],
+    ["hncb", "outflow", "線上繳", "payment.bill"],
+    ["hncb", "outflow", "網路轉 · 測試", "transfer"],
+    ["hncb", "inflow", "網路轉 · 測試", "transfer"],
+  ] as const)
+    assert.equal(labelKind(institutionKey, direction, description), value, `${institutionKey} ${direction} ${description}`);
+});
+
+test("a Fubon or HNCB label in the other direction, at another bank, or with more words reads like any description", () => {
+  for (const [institutionKey, direction, description] of [
+    ["fubon", "inflow", "行動跨轉"],
+    ["fubon", "outflow", "ＣＤ轉收"],
+    ["fubon", "outflow", "匯入款"],
+    ["fubon", "inflow", "轉支"],
+    ["fubon", "inflow", "繳費"],
+    ["hncb", "inflow", "繳 費"],
+    ["hncb", "inflow", "線上繳"],
+    ["hncb", "outflow", "行動跨轉"],
+    ["hncb", "outflow", "轉支"],
+    ["fubon", "outflow", "線上繳"],
+    ["fubon", "outflow", "網路轉"],
+    ["bank-999", "outflow", "繳費"],
+    ["bank-999", "outflow", "網路轉"],
+    ["fubon", "outflow", "行動跨轉測試"],
+    ["fubon", "outflow", "測試 · 行動跨轉"],
+  ] as const)
+    assert.equal(
+      labelKind(institutionKey, direction, description),
+      direction === "outflow" ? "purchase" : "receipt",
+      `${institutionKey} ${direction} ${description}`,
+    );
+  assert.equal(labelKind("fubon", "outflow", "行動跨轉退回"), "refund", "a longer label is not the transfer label");
+});
+
+test("Fubon's card-payment grammar keeps precedence over its 繳費 label", () => {
+  assert.equal(labelKind("fubon", "outflow", "行動繳費 · 台新信用卡款"), "payment.credit_card");
+  assert.equal(labelKind("fubon", "outflow", "繳費 · 繳富邦信用卡款"), "payment.credit_card");
+  assert.equal(labelKind("fubon", "outflow", "繳費 · 測試水費"), "payment.bill");
+});
+
+test("a Fubon or HNCB label refines only a fallback or a weak transfer: a row the other rules decide keeps their Kind", () => {
+  for (const [institutionKey, direction, description, value] of [
+    ["fubon", "outflow", "行動跨轉 · 房貸", "payment.loan"],
+    ["fubon", "outflow", "行動跨轉 · 台新卡費", "payment.credit_card"],
+    ["fubon", "outflow", "行動跨轉 · 稅款", "tax.payment"],
+    ["fubon", "outflow", "行動跨轉 · 本人帳戶", "transfer.internal"],
+    ["fubon", "outflow", "繳費 · 房貸", "payment.loan"],
+    ["hncb", "outflow", "繳 費 · 綜所稅", "tax.payment"],
+    ["hncb", "outflow", "繳 費 · 卡費", "payment.credit_card"],
+    ["hncb", "outflow", "線上繳 · 信貸還款", "payment.loan"],
+    ["hncb", "outflow", "網路轉 · 自動轉帳", "transfer.internal"],
+    ["fubon", "inflow", "匯入款 · 薪資", "income.employment.salary"],
+    ["fubon", "inflow", "匯入款 · 台積電股利", "income.dividend"],
+    ["fubon", "inflow", "匯入款 · 退款", "refund"],
+    ["fubon", "inflow", "ＣＤ轉收 · 利息", "interest.earned"],
+    ["hncb", "inflow", "網路轉 · 薪資", "income.employment.salary"],
+    ["hncb", "inflow", "網路轉 · 退款", "refund"],
+  ] as const)
+    assert.equal(labelKind(institutionKey, direction, description), value, `${institutionKey} ${direction} ${description}`);
+  // A keyword's weak transfer and the direction fallback are what a label refines.
+  assert.equal(labelKind("hncb", "outflow", "繳 費 · 跨行"), "payment.bill");
+  assert.equal(labelKind("hncb", "outflow", "繳 費 · 台新信用卡款"), "payment.bill");
+  assert.equal(labelKind("fubon", "outflow", "轉支 · 複委託"), "transfer");
 });
