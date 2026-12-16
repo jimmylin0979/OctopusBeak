@@ -1,7 +1,7 @@
 {
   "packageId": "transaction-taxonomy",
   "version": "v1",
-  "semanticHash": "sha256:gzFpRlV5M_vhotaC73iXLu1Hdgbrn52usXL1Txkdul4",
+  "semanticHash": "sha256:SaQ5R9BBvEDJNfIGfCumxXoTuK3gcmOYHI7HYCNTMHQ",
   "kinds": [
     "purchase", "transfer", "transfer.internal", "transfer.external",
     "transfer.investment_contribution", "transfer.investment_withdrawal", "transfer.security_position",

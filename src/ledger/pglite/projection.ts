@@ -18,6 +18,8 @@ import {
   type PGliteProjectionTransaction,
 } from "./enrichment.ts";
 import { accountNumberComparisonKey, memoAccountReference } from "../canonical/memo-account-reference.ts";
+import { transactionEnrichmentAtSql } from "./enrichment-selection-sql.ts";
+import { transactionCategorizationAtSql } from "./user-assertion-selection-sql.ts";
 import { dayGap } from "../canonical/cash-flow-transfer-rules.ts";
 import { COUNTED_ACCOUNT_SQL, readPGliteCoveredAccountIds } from "./direct-source-precedence.ts";
 import { parseExactDecimalLexeme } from "../canonical/exact-decimal-lexeme.ts";
@@ -497,9 +499,10 @@ export async function refreshGenerationTransactionCategorizations(
   transaction: PGliteTransaction,
   generationId: number,
   affected: readonly Uint8Array[],
-  projectionCommitId: Uint8Array,
+  commit: Readonly<{ id: Uint8Array; sequence: number }>,
 ): Promise<void> {
   if (affected.length === 0) return;
+  const selected = transactionCategorizationAtSql({ cutoffSequence: commit.sequence, transactionIds: affected });
   await writeProjectedRows(transaction, {
     table: "projection_generation_transaction_categorizations",
     keys: ["generation_id", "transaction_id", "assertion_id", "component_ordinal"],
@@ -513,62 +516,23 @@ export async function refreshGenerationTransactionCategorizations(
     stamps: ["projection_commit_id"],
     scope: `target.generation_id = ? AND target.transaction_id IN (${inList(affected)})`,
     scopeParams: [generationId, ...affected],
-    source: `WITH active_user AS (
-       SELECT assertion.assertion_id, assertion.transaction_id,
-              ROW_NUMBER() OVER (
-                PARTITION BY assertion.transaction_id
-                ORDER BY created.commit_sequence DESC, encode(assertion.assertion_id, 'hex') DESC
-              ) AS rank
-         FROM assertions assertion
-         JOIN canonical_commits created ON created.commit_id = assertion.created_commit_id
-        WHERE assertion.target_kind = 'transaction'
-          AND assertion.field_name = 'category'
-          AND assertion.origin = 'user'
-          AND assertion.transaction_id IN (${inList(affected)})
-          AND COALESCE((
-            SELECT transition.event_kind
-              FROM assertion_transitions transition
-              JOIN canonical_commits event_commit ON event_commit.commit_id = transition.commit_id
-             WHERE transition.assertion_id = assertion.assertion_id
-             ORDER BY event_commit.commit_sequence DESC, encode(transition.event_id, 'hex') DESC
-             LIMIT 1
-          ), 'observed') NOT IN ('withdrawn', 'superseded')
-     ), selected AS (
-       SELECT active_user.assertion_id, active_user.transaction_id,
-              generation_row.revision_id, revision.amount_coefficient, revision.amount_scale, revision.currency
-         FROM active_user
-         JOIN projection_generation_transactions generation_row
-           ON generation_row.generation_id = ? AND generation_row.transaction_id = active_user.transaction_id
-         JOIN transaction_revisions revision ON revision.revision_id = generation_row.revision_id
-        WHERE active_user.rank = 1
-     )
-     SELECT ?::bigint AS generation_id, selected.transaction_id, selected.revision_id, value.assertion_id,
-            'single' AS mode, value.category_code, value.taxonomy_id, value.taxonomy_version,
-            NULL AS allocation_set_id, 0 AS component_ordinal,
-            NULL AS amount_coefficient, NULL AS amount_scale, NULL AS amount_currency,
-            NULL AS booked_coefficient, NULL AS booked_scale, NULL AS booked_currency,
-            NULL AS conversion_evidence_kind, NULL AS conversion_evidence_id, NULL AS conversion_from_currency,
-            NULL AS conversion_to_currency, NULL AS conversion_evidence_json, NULL AS conversion_id,
+    source: `SELECT ?::bigint AS generation_id, selected.transaction_id, generation_row.revision_id, selected.assertion_id,
+            selected.mode, selected.category_code, selected.taxonomy_id, selected.taxonomy_version,
+            selected.allocation_set_id, selected.component_ordinal,
+            selected.amount_coefficient, selected.amount_scale, selected.amount_currency,
+            selected.booked_coefficient, selected.booked_scale, selected.booked_currency,
+            selected.conversion_evidence_kind, selected.conversion_evidence_id, selected.conversion_from_currency,
+            selected.conversion_to_currency, selected.conversion_evidence_json, selected.conversion_id,
             ?::bytea AS projection_commit_id
-       FROM selected
-       JOIN transaction_categorization_values value ON value.assertion_id = selected.assertion_id
-      WHERE value.mode = 'single'
-     UNION ALL
-     SELECT ?::bigint, selected.transaction_id, selected.revision_id, value.assertion_id, 'allocated', component.category_code,
-            component.taxonomy_id, component.taxonomy_version, component.allocation_set_id, component.component_ordinal,
-            component.amount_coefficient, component.amount_scale, component.amount_currency,
-            component.booked_coefficient, component.booked_scale, component.booked_currency,
-            component.conversion_evidence_kind, component.conversion_evidence_id, component.conversion_from_currency,
-            component.conversion_to_currency, component.conversion_evidence_json, component.conversion_id, ?::bytea
-       FROM selected
-       JOIN transaction_categorization_values value ON value.assertion_id = selected.assertion_id
-       JOIN category_allocation_sets allocation ON allocation.allocation_set_id = value.allocation_set_id
-       JOIN category_allocation_components component ON component.allocation_set_id = allocation.allocation_set_id
-      WHERE value.mode = 'allocated'
-        AND allocation.booked_currency = selected.currency
-        AND allocation.booked_coefficient::numeric * power(10::numeric, -allocation.booked_scale)
-          = selected.amount_coefficient::numeric * power(10::numeric, -selected.amount_scale)`,
-    sourceParams: [...affected, generationId, generationId, projectionCommitId, generationId, projectionCommitId],
+       FROM (${selected.sql}) selected
+       JOIN projection_generation_transactions generation_row
+         ON generation_row.generation_id = ? AND generation_row.transaction_id = selected.transaction_id
+       JOIN transaction_revisions revision ON revision.revision_id = generation_row.revision_id
+      WHERE selected.mode = 'single'
+         OR (selected.allocation_booked_currency = revision.currency
+             AND selected.allocation_booked_coefficient::numeric * power(10::numeric, -selected.allocation_booked_scale)
+               = revision.amount_coefficient::numeric * power(10::numeric, -revision.amount_scale))`,
+    sourceParams: [generationId, commit.id, ...selected.params, generationId],
   });
 }
 
@@ -576,7 +540,7 @@ async function syncGenerationTransactions(
   transaction: PGliteTransaction,
   generationId: number,
   affected: readonly Uint8Array[],
-  projectionCommitId: Uint8Array,
+  commit: Readonly<{ id: Uint8Array; sequence: number }>,
 ): Promise<void> {
   if (affected.length === 0) return;
   // A selection or categorization row references its generation transaction,
@@ -624,7 +588,7 @@ async function syncGenerationTransactions(
     sourceParams: [generationId, ...affected],
   });
   await syncGenerationTransactionFields(transaction, generationId, affected);
-  await refreshGenerationTransactionCategorizations(transaction, generationId, affected, projectionCommitId);
+  await refreshGenerationTransactionCategorizations(transaction, generationId, affected, commit);
 }
 
 async function updateGenerationKnowledge(
@@ -1703,11 +1667,15 @@ async function selectCurrentEnrichment(
   affected: readonly Uint8Array[],
   field?: "category",
 ): Promise<void> {
-  const cutoff = context.cutoffSequence;
   const scope = [
     ...(field === undefined ? [] : ["target.field_name = ?"]),
     ...(refreshAll ? [] : [`target.transaction_id IN (${inList(affected)})`]),
   ];
+  const selected = transactionEnrichmentAtSql({
+    cutoffSequence: context.cutoffSequence,
+    ...(field === undefined ? {} : { field }),
+    ...(refreshAll ? {} : { transactionIds: affected }),
+  });
   await writeProjectedRows(transaction, {
     table: "current_transaction_enrichment",
     keys: ["transaction_id", "field_name"],
@@ -1718,58 +1686,8 @@ async function selectCurrentEnrichment(
     stamps: ["projection_commit_id"],
     scope: scope.length === 0 ? "TRUE" : scope.join(" AND "),
     scopeParams: [...(field === undefined ? [] : [field]), ...(refreshAll ? [] : affected)],
-    source: `WITH eligible AS (
-       SELECT assertion.transaction_id, assertion.field_name, assertion.assertion_id,
-              assertion.value_text, assertion.origin, assertion.producer_id,
-              route.producer_version, output.route_id,
-              route.taxonomy_id, route.taxonomy_version,
-              typed.taxonomy_dimension, typed.taxonomy_code,
-              ROW_NUMBER() OVER (
-                PARTITION BY assertion.transaction_id, assertion.field_name
-                ORDER BY CASE WHEN assertion.origin = 'source' THEN 0 ELSE 1 END,
-                         created.commit_sequence DESC,
-                         encode(assertion.assertion_id, 'hex') DESC
-              ) AS rank
-         FROM assertions assertion
-         JOIN canonical_commits created ON created.commit_id = assertion.created_commit_id
-         JOIN enrichment_run_outputs output ON output.assertion_id = assertion.assertion_id
-          AND output.output_state = 'supported'
-         JOIN enrichment_runs run ON run.run_id = output.run_id
-         JOIN automatic_enrichment_authority_routes route ON route.route_id = output.route_id
-         LEFT JOIN enrichment_taxonomy_assertion_values typed
-           ON typed.assertion_id = assertion.assertion_id
-        WHERE assertion.target_kind = 'transaction'
-          ${field === undefined ? "" : "AND assertion.field_name = ?"}
-          AND created.commit_sequence <= ?
-          ${refreshAll ? "" : `AND assertion.transaction_id IN (${inList(affected)})`}
-          AND route.valid_from_commit_sequence <= ?
-          AND (route.valid_to_commit_sequence IS NULL OR ? < route.valid_to_commit_sequence)
-          AND COALESCE((
-            SELECT transition.event_kind
-              FROM assertion_transitions transition
-              JOIN canonical_commits event_commit ON event_commit.commit_id = transition.commit_id
-             WHERE transition.assertion_id = assertion.assertion_id
-               AND event_commit.commit_sequence <= ?
-             ORDER BY event_commit.commit_sequence DESC,
-                      encode(transition.event_id, 'hex') DESC
-             LIMIT 1
-          ), 'observed') NOT IN ('withdrawn', 'superseded')
-      )
-      SELECT transaction_id, field_name, assertion_id, value_text, origin,
-             producer_id, producer_version, route_id, taxonomy_id, taxonomy_version,
-             taxonomy_dimension, COALESCE(taxonomy_code, value_text) AS taxonomy_code,
-             ?::bytea AS projection_commit_id
-        FROM eligible
-       WHERE rank = 1`,
-    sourceParams: [
-      ...(field === undefined ? [] : [field]),
-      cutoff,
-      ...(refreshAll ? [] : affected),
-      cutoff,
-      cutoff,
-      cutoff,
-      context.commitId,
-    ],
+    source: `SELECT selected.*, ?::bytea AS projection_commit_id FROM (${selected.sql}) selected`,
+    sourceParams: [context.commitId, ...selected.params],
   });
 }
 
@@ -1832,7 +1750,7 @@ export async function refreshPGliteCurrentProjectionInTransaction(
   const affectedAccounts = await resolveAffectedAccountIds(transaction, context, affected);
   await refreshCurrentTransactions(transaction, context, affected);
   await refreshCurrentFields(transaction, context, affected);
-  await syncGenerationTransactions(transaction, generationId, affected, context.commitId);
+  await syncGenerationTransactions(transaction, generationId, affected, { id: context.commitId, sequence: context.cutoffSequence });
   await refreshCurrentAccountsAndBalances(transaction, generationId, context, affectedAccounts);
   const refreshEnrichmentAll = context.refreshEnrichmentAll === true ||
     await ownsNewNameableAccount(transaction, context.cutoffSequence);
