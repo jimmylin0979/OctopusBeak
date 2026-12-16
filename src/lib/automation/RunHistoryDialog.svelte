@@ -92,7 +92,7 @@
               <td class="mono">{formatDuration(run)}</td>
               <td class="history-error">
                 {#if run.appWorkflowOutcome?.errorCode}
-                  {@const explanation = workflowFailureShortExplanation(run.appWorkflowOutcome.errorCode, $locale)}
+                  {@const explanation = workflowFailureShortExplanation(run.appWorkflowOutcome.errorCode, $locale, run.taskId)}
                   <code>{run.appWorkflowOutcome.errorCode}</code>
                   {#if explanation}
                     <small>{explanation}</small>

@@ -11,7 +11,7 @@ import {
   workflowEventFailureLabel,
   type TaskRowViewContext,
 } from "./task-row-view.ts";
-import { workflowFailureExplanation, workflowFailureShortExplanation } from "./workflow-failures.ts";
+import { userActionForFailure, workflowFailureExplanation, workflowFailureShortExplanation } from "./workflow-failures.ts";
 
 function row(overrides: Partial<AutomationTaskRow> = {}): AutomationTaskRow {
   return {
@@ -218,6 +218,33 @@ test("a failed row explains its Failure code the same way wherever the page show
   assert.equal(device?.explanation, workflowFailureExplanation("device-registration-required", "en"), "registering the device outranks the solver");
   assert.deepEqual(presentTaskRow(failed("commit-outcome-unknown"), context("en")).failure,
     { code: "commit-outcome-unknown", explanation: null, userAction: null });
+});
+
+test("LINE Bank names its human check and asks for no verification settings; E.SUN keeps the shared words", () => {
+  const code = "verification-configuration-failed";
+  const failed = (id: string) => row({
+    id,
+    status: "failed",
+    isActive: false,
+    appWorkflowOutcome: { status: "failed", errorCode: code } as unknown as AutomationTaskRow["appWorkflowOutcome"],
+  });
+  const expected = {
+    en: "LINE Bank's sign-in page asks for a human check that OctopusBeak cannot complete, so it cannot sync for now.",
+    "zh-TW": "LINE Bank 登入頁要求人機驗證（勾選「驗證您是人類」），OctopusBeak 無法完成，所以目前無法同步。",
+  } as const;
+  for (const locale of ["en", "zh-TW"] as const) {
+    const lineBank = presentTaskRow(failed("linebank-statements"), context(locale));
+    assert.deepEqual(lineBank.failure, { code, explanation: expected[locale], userAction: null });
+    assert.equal(lineBank.lastSyncSummary, expected[locale]);
+    assert.equal(workflowFailureShortExplanation(code, locale, "linebank-statements"), expected[locale]);
+    assert.equal(userActionForFailure(code, "linebank-statements"), null);
+
+    const esun = presentTaskRow(failed("esun-credit-card-statements"), context(locale));
+    assert.deepEqual(esun.failure, { code, explanation: null, userAction: "check-verification-settings" });
+    assert.equal(esun.lastSyncSummary, code);
+    assert.equal(workflowFailureShortExplanation(code, locale, "esun-credit-card-statements"), null);
+    assert.equal(userActionForFailure(code, "esun-credit-card-statements"), "check-verification-settings");
+  }
 });
 
 test("the dashboard no longer offers manual verification", () => {

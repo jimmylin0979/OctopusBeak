@@ -95,7 +95,28 @@ export const WORKFLOW_FAILURE_ENDS_RUN = {
   "workflow-failed": true,
 } as const satisfies Record<TypedWorkflowErrorCode, boolean>;
 
-export function userActionForFailure(code: string | null | undefined): UserAction | null {
+/**
+ * A task whose cause for a Failure code is known to be one thing, so the shared
+ * words would mislead. Such a task also asks for no user action: none helps.
+ */
+const taskFailureOverrides: Readonly<Record<string, Partial<Record<TypedWorkflowErrorCode, Readonly<{ zh: string; en: string }>>>>> = {
+  "linebank-statements": {
+    // LINE Bank declares no Verification stage; only its login page's human check reaches this code.
+    "verification-configuration-failed": {
+      zh: "LINE Bank 登入頁要求人機驗證（勾選「驗證您是人類」），OctopusBeak 無法完成，所以目前無法同步。",
+      en: "LINE Bank's sign-in page asks for a human check that OctopusBeak cannot complete, so it cannot sync for now.",
+    },
+  },
+};
+
+function taskExplanation(code: string, taskId: string | undefined) {
+  if (taskId === undefined || !Object.hasOwn(taskFailureOverrides, taskId)) return undefined;
+  const explanations = taskFailureOverrides[taskId]!;
+  return Object.hasOwn(explanations, code) ? explanations[code as TypedWorkflowErrorCode] : undefined;
+}
+
+export function userActionForFailure(code: string | null | undefined, taskId?: string): UserAction | null {
+  if (code != null && taskExplanation(code, taskId)) return null;
   if (code == null || !Object.hasOwn(WORKFLOW_FAILURE_USER_ACTIONS, code)) return null;
   return WORKFLOW_FAILURE_USER_ACTIONS[code as TypedWorkflowErrorCode];
 }
@@ -205,14 +226,15 @@ const shortExplanations: Partial<Record<TypedWorkflowErrorCode, Readonly<{ zh: s
 };
 
 /** A Failure code's short words, falling back to its full explanation. */
-export function workflowFailureShortExplanation(code: string, locale: string): string | null {
+export function workflowFailureShortExplanation(code: string, locale: string, taskId?: string): string | null {
   const short = Object.hasOwn(shortExplanations, code) ? shortExplanations[code as TypedWorkflowErrorCode] : undefined;
   if (short) return locale === "zh-TW" ? short.zh : short.en;
-  return workflowFailureExplanation(code, locale);
+  return workflowFailureExplanation(code, locale, taskId);
 }
 
-export function workflowFailureExplanation(code: string, locale: string): string | null {
+export function workflowFailureExplanation(code: string, locale: string, taskId?: string): string | null {
   if (!Object.hasOwn(explanations, code)) return null;
-  const explanation: Readonly<{ zh: string; en: string }> | null = explanations[code as TypedWorkflowErrorCode];
+  const explanation: Readonly<{ zh: string; en: string }> | null =
+    taskExplanation(code, taskId) ?? explanations[code as TypedWorkflowErrorCode];
   return explanation ? locale === "zh-TW" ? explanation.zh : explanation.en : null;
 }

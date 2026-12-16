@@ -314,6 +314,7 @@ assert.equal(await linebankIsSignedIn(readScope(rootPage)), true);
 const loginPageWithNavigationLink = {
   url: () => "https://accessibility.linebank.com.tw/login",
   getByRole: () => rootLinkLocator,
+  getByText: () => ({ async count() { return 0; } }),
 } as never;
 assert.equal(await linebankIsSignedIn(readScope(loginPageWithNavigationLink)), false);
 

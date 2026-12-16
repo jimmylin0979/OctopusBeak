@@ -377,8 +377,8 @@
     </div>
     <p>{body}</p>
     {#if state.error}
-      {#if workflowFailureExplanation(state.error, $locale)}
-        <p class="coach-error" role="alert">{workflowFailureExplanation(state.error, $locale)} <code>{state.error}</code></p>
+      {#if workflowFailureExplanation(state.error, $locale, state.trackedRun?.taskId)}
+        <p class="coach-error" role="alert">{workflowFailureExplanation(state.error, $locale, state.trackedRun?.taskId)} <code>{state.error}</code></p>
       {:else}
         <p class="coach-error" role="alert">{state.error}</p>
       {/if}

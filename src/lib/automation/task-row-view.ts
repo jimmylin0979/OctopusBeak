@@ -78,10 +78,10 @@ export function presentTaskRow(row: AutomationTaskRow, context: TaskRowViewConte
 function failure(row: AutomationTaskRow, context: TaskRowViewContext): TaskRowFailure | null {
   const code = row.appWorkflowOutcome?.errorCode;
   if (!code) return null;
-  const userAction = userActionForFailure(code);
+  const userAction = userActionForFailure(code, row.id);
   const explanation = userAction !== "register-device" && verificationSolverExhausted(row.events)
     ? context.dictionary.automation.verificationSolverExhausted
-    : workflowFailureExplanation(code, context.locale);
+    : workflowFailureExplanation(code, context.locale, row.id);
   return { code, explanation, userAction };
 }
 
@@ -179,7 +179,7 @@ function lastSyncSummary(row: AutomationTaskRow, context: TaskRowViewContext) {
         : summary;
     }).join(dictionary.automation.summarySeparator);
   }
-  if (outcome?.errorCode) return workflowFailureExplanation(outcome.errorCode, context.locale) ?? outcome.errorCode;
+  if (outcome?.errorCode) return workflowFailureExplanation(outcome.errorCode, context.locale, row.id) ?? outcome.errorCode;
   return "";
 }
 

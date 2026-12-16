@@ -82,7 +82,7 @@ export function collectionNotification(
   const notSynced: string[] = [];
   for (const { taskId, run } of results) {
     if (run?.status === "completed") continue;
-    const action = userActionForFailure(run?.appWorkflowOutcome?.errorCode);
+    const action = userActionForFailure(run?.appWorkflowOutcome?.errorCode, taskId);
     if (action) needsPerson.push({ taskId, action });
     else notSynced.push(taskId);
   }
