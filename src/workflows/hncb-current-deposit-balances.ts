@@ -852,3 +852,20 @@ export const hncbCurrentBalanceSnapshot: CurrentStateSnapshotDeclaration<
   matching: hncbCurrentBalanceCaptureMatching,
   build: buildHncbCurrentDepositBalanceCapture,
 };
+
+/**
+ * The snapshot declaration with the balance rows of `excludedAccountNumbers` dropped: an account the
+ * run left out has no admitted identity, and every other unmatched row still throws.
+ */
+export function hncbCurrentBalanceSnapshotWithout(
+  excludedAccountNumbers: readonly string[],
+): typeof hncbCurrentBalanceSnapshot {
+  if (excludedAccountNumbers.length === 0) return hncbCurrentBalanceSnapshot;
+  const excluded = new Set(excludedAccountNumbers);
+  return {
+    ...hncbCurrentBalanceSnapshot,
+    parse: (decoded, response, acquired) =>
+      hncbCurrentBalanceSnapshot.parse(decoded, response, acquired)
+        .filter((row) => !excluded.has(row.accountNumber)),
+  };
+}

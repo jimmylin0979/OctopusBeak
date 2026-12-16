@@ -6,6 +6,7 @@ import { parseHtmlTableMatrices } from "../lib/tabular-text.ts";
 import {
   deriveHncbDomesticDepositAccountNumberEvidence,
   admitHncbDomesticDepositCaptureEvidence,
+  isHncbValidZeroAmountRow,
   admitHncbDomesticDepositFinancialCapture,
   HNCB_DOMESTIC_DEPOSIT_COLUMN_NAMES,
   HNCB_DOMESTIC_DEPOSIT_EVIDENCE_VERSION,
@@ -21,7 +22,7 @@ import type { VerificationStage } from "../lib/automation/verification-stage.ts"
 import type { WorkflowContext, WorkflowContextWith } from "../lib/automation/workflow-executor.ts";
 import { productRunResult, type WorkflowRunResult } from "../lib/automation/workflow-run-result.ts";
 import {
-  hncbCurrentBalanceSnapshot,
+  hncbCurrentBalanceSnapshotWithout,
   readHncbCurrentDepositDetailTable,
   readHncbCurrentDepositOverviewTable,
   type ExistingHncbFinancialCapture,
@@ -740,6 +741,10 @@ export type HncbDepositSourceSnapshot = Readonly<{
   observedAt: string;
   /** One structurally admitted capture per account, in HNCB's account order. */
   captures: readonly HncbDomesticDepositValidatedEvidence[];
+  /** Accounts left out because every line had a zero amount. */
+  skippedAccountCount?: number;
+  /** Full account numbers of the left-out accounts, so the balance rows listing them are dropped. */
+  skippedAccountNumbers?: readonly string[];
 }>;
 
 /** Open one current-state table; the snapshot module decodes and parses it. */
@@ -801,6 +806,8 @@ export async function readHncbDepositSource(
   const dateRange = hncbDateRange(product.collectionPeriod());
   const observedAt = taipeiInstant(context.now());
   const captures: HncbDomesticDepositValidatedEvidence[] = [];
+  const skippedAccountNumbers: string[] = [];
+  let skippedAccountCount = 0;
   const admit = async (account: HncbDepositAccount, statement?: HncbStatementDownload) => {
     captures.push(await product.validate(() => {
       const structural = admitHncbDomesticDepositCaptureEvidence(
@@ -844,13 +851,35 @@ export async function readHncbDepositSource(
       completed: accountIndex + 1,
       total: accounts.length,
     });
-    await admit(account, statement);
+    const rows = statement.rows.filter((values) => !isHncbValidZeroAmountRow(values));
+    const zeroAmountRowCount = statement.rows.length - rows.length;
+    if (zeroAmountRowCount > 0)
+      await product.event("collection", "advanced", "zero-amount-rows-skipped", {
+        completed: zeroAmountRowCount,
+        total: statement.rows.length,
+      });
+    if (rows.length === 0 && statement.rows.length > 0) {
+      // Lines were present but none moved money: nothing to record, and not the unproven
+      // empty scope admission refuses. The account is left out, like one without movement.
+      const accountNumber = deriveHncbDomesticDepositAccountNumberEvidence({
+        selectorValue: account.value,
+        workbookAccount: statement.account,
+      });
+      if (accountNumber) skippedAccountNumbers.push(accountNumber.value);
+      skippedAccountCount += 1;
+      await product.event("validation", "advanced", "source-validation-completed", {
+        completed: accountIndex + 1,
+        total: accounts.length,
+      });
+      continue;
+    }
+    await admit(account, { ...statement, rows });
     await product.event("validation", "advanced", "source-validation-completed", {
       completed: accountIndex + 1,
       total: accounts.length,
     });
   }
-  return { observedAt, captures };
+  return { observedAt, captures, skippedAccountCount, skippedAccountNumbers };
 }
 
 /**
@@ -882,11 +911,14 @@ export async function stageHncbDeposit(
     }));
   }
   await stageCanonicalDeposits(product, admissions, {
-    snapshot: hncbCurrentBalanceSnapshot,
+    snapshot: hncbCurrentBalanceSnapshotWithout(snapshot.skippedAccountNumbers ?? []),
     acquire: readCurrentBalanceTable,
   });
   return {
-    counts: { accountCount: captures.length },
+    counts: {
+      accountCount: captures.length,
+      ...((snapshot.skippedAccountCount ?? 0) > 0 ? { skippedAccountCount: snapshot.skippedAccountCount } : {}),
+    },
     sourceCaptureCount: captures.length,
     rowCount: captures.reduce((total, capture) => total + capture.downloads.reduce((sum, download) => sum + download.rows.length, 0), 0),
   };
