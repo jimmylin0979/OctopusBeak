@@ -1,7 +1,8 @@
 import type { Frame, Page, Response } from "playwright";
 import { decodeImageToPng } from "./browser-http.ts";
+import { cardReply, isEmptyBillDates } from "./firstbank-card-reply.ts";
 import type { FirstbankCapture, FirstbankCardPages, FirstbankPageOpener, FirstbankQueryAccount, FirstbankSignInOutcome } from "./firstbank-source.ts";
-import { fail } from "./source-kit.ts";
+import { fail, parseSourceJson } from "./source-kit.ts";
 
 const ORIGIN = "https://ibank.firstbank.com.tw";
 export const FIRSTBANK_LOGIN_URL = `${ORIGIN}/NetBank/index103.html`;
@@ -14,14 +15,17 @@ const OVERVIEW_PATH = /^\/netbank\/ajax\/acntreview1\.html$/u;
 const HISTORY_PATH = /^\/netbank\/2\/010103(?:\.html?)?$/u;
 const FRAMESET_PATH = /^\/netbank\/frame\.html$/u;
 const CARD_HOME_PATH = /^\/netbank\/1\/01\.jsp$/u;
-const CARD_QUERY_PATH = /^\/cmsweb\/common\/sendcmsqry\d{4}$/u;
+// The card member system answers card queries from /cmsweb/Common/ or /cmsweb/Detail/: a real run saw the bill-date list
+// under Common and the payment query under Detail, so every query is accepted from both.
+const cardQueryPath = (code = "\\d{4}") => new RegExp(`^/cmsweb/(?:common|detail)/sendcmsqry${code}$`, "u");
+const CARD_QUERY_PATH = cardQueryPath();
 const CARD_MEMBER_LOGOUT_PATH = /^\/cmsweb\/home\/logout$/u;
-const BILL_DATES_PATH = /^\/cmsweb\/common\/sendcmsqry9999$/u;
+const BILL_DATES_PATH = cardQueryPath("9999");
 // The service overview's own links: 帳單查詢 (F1632), 近期繳款 (F1633), 未出帳消費 (F1634).
 const CARD_FUNCTIONS = [
-  { func: "F1632", path: /^\/cmsweb\/common\/sendcmsqry0014$/u },
-  { func: "F1633", path: /^\/cmsweb\/common\/sendcmsqry0006$/u },
-  { func: "F1634", path: /^\/cmsweb\/common\/sendcmsqry0008$/u },
+  { func: "F1632", path: cardQueryPath("0014") },
+  { func: "F1633", path: cardQueryPath("0006") },
+  { func: "F1634", path: cardQueryPath("0008") },
 ] as const;
 const SIGNED_IN_MARKER = "#btnOpen, #tFunc";
 const DEPOSIT_TRIGGER = "#btnOpen a, #overview-account a[onclick*=\"chgAcntReviewType('1')\"], a[href=\"#tab1\"]";
@@ -34,7 +38,8 @@ const CAPTURE_WAIT_MS = 30_000;
 const LOGOUT_SETTLE_MS = 2_000;
 // all-set-tw's recorder saw a little over 11 seconds from the card bridge page to CMSQRY0014.
 const CARD_WAIT_MS = 30_000;
-// After an empty CMSQRY9999 bill-date list the page sends no CMSQRY0014; a late one still gets this long.
+// After a CMSQRY9999 bill-date reply with an empty list or an explicit no-card answer the page sends no CMSQRY0014;
+// a late one still gets this long. A non-empty, unreadable, or other error reply keeps the full CARD_WAIT_MS.
 const BILL_AFTER_DATES_MS = 5_000;
 // all-set-tw merges several CMSQRY0006 responses, so later ones may still arrive after the last function answered.
 const CARD_SETTLE_MS = 1_500;
@@ -77,6 +82,17 @@ async function waitForCapture(page: Page, entries: readonly Recorded[], path: Re
     await page.waitForTimeout(POLL_MS);
   }
   return null;
+}
+
+async function noStatementComing(entry: Recorded): Promise<boolean> {
+  const capture = await entry.capture;
+  if (capture === null || capture.status < 200 || capture.status >= 300) return false;
+  try {
+    const { noCard, content } = cardReply(parseSourceJson(capture.text, capture.endpoint), "9999");
+    return noCard || (content !== null && isEmptyBillDates(content));
+  } catch {
+    return false;
+  }
 }
 
 const framePath = (frame: Frame) => {
@@ -353,9 +369,15 @@ export const playwrightFirstbankPage: FirstbankPageOpener = (context, startUrl, 
           let datesAt: number | null = null;
           while (Date.now() < deadline) {
             const arrived = responses.entries.slice(start);
-            if (arrived.some((entry) => path.test(entry.path))) return "answered";
+            const answered = arrived.find((entry) => path.test(entry.path));
+            // Read the body before the next function navigates the frame away, which can drop it.
+            if (answered !== undefined) {
+              await answered.capture;
+              return "answered";
+            }
             if (dialogMessage !== null || memberLoggedOut()) return "stopped";
-            if (bill && datesAt === null && arrived.some((entry) => BILL_DATES_PATH.test(entry.path))) datesAt = Date.now();
+            const dates = bill ? arrived.findLast((entry) => BILL_DATES_PATH.test(entry.path)) : undefined;
+            if (dates !== undefined) datesAt = await noStatementComing(dates) ? datesAt ?? Date.now() : null;
             if (datesAt !== null && Date.now() - datesAt >= BILL_AFTER_DATES_MS) return "answered";
             await page.waitForTimeout(POLL_MS);
           }

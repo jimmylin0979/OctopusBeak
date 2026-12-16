@@ -292,6 +292,23 @@ test("an incomplete page or account list fails as incomplete-data before write",
   }
 });
 
+// The live 010103 page carries this alert in an inline script; the phrase is page code, not a notice about the rows.
+const SCRIPTED_NOTICE = '<script type="text/javascript">function check() { if (!inLastYear) { alert("目前系統僅提供查詢近一年帳戶明細，更多資料請稍後再試"); location.reload(); return; } }</script>'
+  + '<style>.more::after { content: "更多資料"; }</style>';
+
+test("a next-page phrase inside page script or style is not a truncation notice, and no row is dropped", async () => {
+  const plain = await run();
+  const scripted = await run({ histories: Object.fromEntries(Object.entries(histories).map(([key, html]) => [key, html.replace("<table>", `${SCRIPTED_NOTICE}<table>`)])) });
+  assert.equal(scripted.error, null, "the deposit product is collected");
+  assert.deepEqual(scripted.receipt, plain.receipt);
+  assert.deepEqual(scripted.writes, plain.writes, "every deposit row is the one the page rows give");
+
+  const visible = await run({ histories: { ...histories, A1: history("123-45-678901", [], "<p>更多資料請稍後再試</p>") } });
+  assert.equal(visible.errorCode, "source-collection-failed", "the same phrase in visible text still fails as truncated");
+  assert.match(String(visible.error), /incomplete-data/u);
+  assert.equal(visible.writes.length, 0);
+});
+
 test("a row that sets both or neither column, or a page for another account, fails before write", async () => {
   const both = await run({ histories: { ...histories, A1: history("123-45-678901", [row("2026/10/03", "1", "2", "", "1", "x", "")]) } });
   assert.equal(both.errorCode, "source-validation-failed");
