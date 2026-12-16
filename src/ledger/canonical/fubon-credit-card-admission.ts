@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isCalendarDate } from "../../lib/time/calendar-date.ts";
 import {
   admitCanonicalFinancialDepositCapture,
   type CanonicalFinancialDepositValidatedCapture,
@@ -270,12 +271,7 @@ function validDate(value: unknown, label: string): string {
   const normalized = text(value, label);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized))
     fail(`${label} must be YYYY-MM-DD.`);
-  const parsed = new Date(`${normalized}T00:00:00.000Z`);
-  if (
-    Number.isNaN(parsed.getTime()) ||
-    parsed.toISOString().slice(0, 10) !== normalized
-  )
-    fail(`${label} must be a valid date.`);
+  if (!isCalendarDate(normalized)) fail(`${label} must be a valid date.`);
   return normalized;
 }
 
@@ -951,6 +947,7 @@ export function admitFubonCreditCardCapture(
         ...capture.scope.completeness,
         billedPeriods: [...capture.scope.completeness.billedPeriods],
         periodRowCounts: [...capture.scope.completeness.periodRowCounts],
+        zeroValueRowCounts: [...capture.scope.completeness.zeroValueRowCounts],
         grids: capture.scope.completeness.grids.map((grid) => ({ ...grid })),
       },
     },
@@ -972,7 +969,6 @@ export function isAdmittedFubonCreditCardCapture(
   return value !== null && typeof value === "object" && VALIDATED_CAPTURES.has(value);
 }
 
-export const admitFubonCreditCardCaptureEvidence = admitFubonCreditCardCapture;
 export const isValidatedFubonCreditCardCapture = isAdmittedFubonCreditCardCapture;
 
 function opaqueFubonSpineToken(label: string, value: unknown): `sha256:${string}` {
@@ -1134,7 +1130,7 @@ export function fubonCanonicalSpineCapture(
       pageOrdinal,
       responseCode: "200",
       terminal: grid.terminal,
-      rowCount: grid.capturedRowCount,
+      rowCount: grid.capturedRowCount - capture.scope.completeness.zeroValueRowCounts[pageOrdinal]!,
       responseDigest: opaqueFubonSpineToken("fubon-credit-page-v2", [
         capture.captureId,
         pageOrdinal,

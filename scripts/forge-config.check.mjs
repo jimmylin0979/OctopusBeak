@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { constantLogitsOnnxModel } from "../src/lib/automation/server/ddddocr-check-support.ts";
+import { ddddocrModelFiles } from "../src/lib/automation/server/ddddocr-recognition.ts";
+import { isPackagedLfsAsset } from "./packaged-lfs-assets.mjs";
 
 const scriptsRoot = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(scriptsRoot);
@@ -102,6 +106,119 @@ test("Electron Packager's copy filter keeps the exact shell payload from a resid
   }
 });
 
+async function packagedFilesUnder(packageNames, base = "node_modules") {
+  const options = {
+    dir: repoRoot,
+    out: join(tmpdir(), "octopusbeak-packager-out"),
+    name: "OctopusBeak",
+    platform: process.platform,
+    arch: process.arch,
+    ignore: forgeConfig.packagerConfig.ignore,
+    prune: false,
+  };
+  populateIgnoredPaths(options);
+  const include = await userPathFilter(options);
+  const kept = [];
+  async function walk(relativePath) {
+    const absolutePath = join(repoRoot, base, relativePath);
+    if (!(await include(absolutePath))) return;
+    if (!statSync(absolutePath).isDirectory()) {
+      kept.push(relativePath);
+      return;
+    }
+    for (const entry of readdirSync(absolutePath).sort()) await walk(`${relativePath}/${entry}`);
+  }
+  for (const name of packageNames) await walk(name);
+  return kept;
+}
+
+test("Forge keeps only the onnxruntime-web files its Node entry loads, and they run a session", async () => {
+  const kept = await packagedFilesUnder(["onnxruntime-web", "onnxruntime-common"]);
+  assert.deepEqual(kept.filter((path) => path.startsWith("onnxruntime-web/")), [
+    "onnxruntime-web/dist/ort-wasm-simd-threaded.mjs",
+    "onnxruntime-web/dist/ort-wasm-simd-threaded.wasm",
+    "onnxruntime-web/dist/ort.node.min.js",
+    "onnxruntime-web/dist/ort.node.min.mjs",
+    "onnxruntime-web/package.json",
+  ]);
+  const common = kept.filter((path) => path.startsWith("onnxruntime-common/"));
+  for (const flavor of ["cjs", "esm"]) {
+    const scripts = readdirSync(join(repoRoot, "node_modules", "onnxruntime-common", "dist", flavor))
+      .filter((name) => name.endsWith(".js") || name === "package.json")
+      .map((name) => `onnxruntime-common/dist/${flavor}/${name}`);
+    assert.ok(scripts.length > 1 && scripts.every((path) => common.includes(path)), `every ${flavor} script is packaged`);
+  }
+  assert.deepEqual(
+    common.filter((path) => !/^onnxruntime-common\/(?:package\.json|dist\/(?:cjs|esm)\/(?:[^/]+\.js|package\.json))$/u.test(path)),
+    [],
+    "only scripts and manifests of onnxruntime-common are packaged",
+  );
+
+  const temp = mkdtempSync(join(tmpdir(), "octopusbeak-onnxruntime-web-payload-"));
+  try {
+    for (const path of kept) {
+      mkdirSync(dirname(join(temp, "node_modules", path)), { recursive: true });
+      copyFileSync(join(repoRoot, "node_modules", path), join(temp, "node_modules", path));
+    }
+    const logits = [[0.5, 1.5], [2.5, 3.5]];
+    writeFileSync(join(temp, "model.onnx"), constantLogitsOnnxModel("pixels", logits));
+    const session = `
+      ort.env.wasm.numThreads = 1;
+      const model = await ort.InferenceSession.create(readFileSync("model.onnx"), { executionProviders: ["wasm"] });
+      const outputs = await model.run({ pixels: new ort.Tensor("float32", new Float32Array(64 * 3), [1, 1, 64, 3]) });
+      process.stdout.write(JSON.stringify({ dims: outputs.output.dims, values: Array.from(outputs.output.data) }));
+    `;
+    writeFileSync(join(temp, "probe.cjs"), `const ort = require("onnxruntime-web");
+      const { readFileSync } = require("node:fs");
+      (async () => { ${session} })().catch((error) => { console.error(error); process.exit(1); });`);
+    writeFileSync(join(temp, "probe.mjs"), `import * as ort from "onnxruntime-web";
+      import { readFileSync } from "node:fs";
+      ${session}`);
+    const env = { ...process.env };
+    delete env.NODE_PATH;
+    for (const probe of ["probe.cjs", "probe.mjs"]) {
+      const run = spawnSync(process.execPath, [probe], { cwd: temp, env, encoding: "utf8" });
+      assert.equal(run.status, 0, `${probe} loads the packaged files: ${run.stderr}`);
+      assert.deepEqual(JSON.parse(run.stdout), { dims: [2, 1, 2], values: logits.flat() }, `${probe} runs a session`);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("Forge drops onnxruntime-web's unused dependencies, which no other production package needs", async () => {
+  const lock = JSON.parse(readFileSync(join(repoRoot, "package-lock.json"), "utf8")).packages;
+  const production = Object.entries(lock).filter(([path, meta]) => path.startsWith("node_modules/") && !meta.dev);
+  const rules = forgeConfig.packagerConfig.ignore.filter((rule) => rule instanceof RegExp);
+  const dropped = production
+    .map(([path]) => path.slice("node_modules/".length))
+    .filter((name) => rules.some((rule) => rule.test(`/node_modules/${name}/package.json`)));
+  assert.deepEqual(dropped.filter((name) => !name.startsWith("@protobufjs/")).sort(), [
+    "@types/node", "flatbuffers", "guid-typescript", "long", "platform", "protobufjs", "undici-types",
+  ]);
+  assert.ok(dropped.some((name) => name.startsWith("@protobufjs/")), "protobufjs helpers are dropped");
+  for (const name of dropped) {
+    const dependents = production
+      .filter(([, meta]) => name in { ...meta.dependencies, ...meta.optionalDependencies, ...meta.peerDependencies })
+      .map(([path]) => path.slice("node_modules/".length));
+    assert.deepEqual(
+      dependents.filter((dependent) => dependent !== "onnxruntime-web" && !dropped.includes(dependent)),
+      [],
+      `${name} is needed only inside onnxruntime-web's dependencies`,
+    );
+  }
+  assert.deepEqual(await packagedFilesUnder(dropped), [], "none of their files are packaged");
+});
+
+test("Forge packages the ddddocr model's pinned files and the speech model", async () => {
+  const kept = await packagedFilesUnder(["models"], "src/lib/automation/server");
+  const { modelPath, charsetPath } = ddddocrModelFiles("models/ddddocr");
+  for (const path of [modelPath, charsetPath, "models/ddddocr/LICENSE"]) {
+    assert.ok(kept.includes(path), `${path} is packaged`);
+  }
+  assert.ok(kept.includes("models/sherpa-onnx-paraformer-zh-small/model.int8.onnx"), "the speech model is packaged");
+});
+
 test("Forge DMG uses the OctopusBeak volume icon and branded drag-to-install window", () => {
   const dmg = forgeConfig.makers.find((maker) => maker.name === "@electron-forge/maker-dmg").config;
   assert.equal(dmg.icon, forgeConfig.packagerConfig.icon + ".icns");
@@ -129,4 +246,12 @@ test("Forge flips the fuses that let the packaged binary run as Node or under a 
     false,
     "file:// localStorage stays readable so preferences can move to app://",
   );
+});
+
+test("the release asset check expects exactly the LFS files Forge packages", () => {
+  const manifest = JSON.parse(spawnSync("git", ["lfs", "ls-files", "--json"], { cwd: repoRoot, encoding: "utf8" }).stdout);
+  assert.ok(manifest.files.some(({ name }) => name.startsWith("src/lib/automation/server/models/ddddocr/")));
+  for (const { name } of manifest.files) {
+    assert.equal(isPackagedLfsAsset(name), !isIgnored(`/${name}`), `${name}: check-packaged-assets.mjs and Forge disagree`);
+  }
 });

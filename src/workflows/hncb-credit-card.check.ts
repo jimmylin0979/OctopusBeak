@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import type { Page } from "playwright";
 import type { PreviewCreditCollection, PreviewWrite } from "../ledger/pglite/preview-financial-data.ts";
+import { parsePreviewCreditCollection } from "../ledger/pglite/preview-credit.ts";
 import { ProductCollectionInterruptedError } from "../lib/automation/product-collection.ts";
 import type { WorkflowContext, WorkflowFinancialCommitPort, WorkflowContextWith } from "../lib/automation/workflow-executor.ts";
 import { ATTACHED_PREVIEW_PRODUCTS, collectAttachedPreviewProducts } from "../lib/preview-sources/attached-products.ts";
@@ -204,8 +205,65 @@ test("a malformed amount fails before write", async () => {
   await failsBeforeWrite({ ...PAGES, 1: BILL_SEP.replace("本期已繳金額：1,000", "本期已繳金額：1,0,00") }, "source-validation-failed", /malformed-amount.*本期已繳金額/u);
 });
 
-test("a zero card amount fails before write", async () => {
-  await failsBeforeWrite({ ...PAGES, 0: CURRENT.replace(">230<", ">0<") }, "source-validation-failed", /malformed-amount.*is zero/u);
+const withCurrentRow = (page: string, row: string) => page.replace("</table>", `${row}</table>`);
+
+test("a zero-value card row is left out and the other rows keep their direction", async () => {
+  const plain = await attachedRun(PAGES);
+  const withZero = await attachedRun({
+    ...PAGES,
+    0: withCurrentRow(CURRENT, currentRow(4, "10/08", "10/09", "合成驗證", "0", "附卡/9999")),
+    1: BILL_SEP.replace("<tr><td></td><td></td><td>消費小計", `${billRow("09/03", "09/04", "合成調整", "0.00")}<tr><td></td><td></td><td>消費小計`),
+  });
+  assert.deepEqual(withZero.run.products, plain.run.products);
+  const collection = creditCollection(withZero.writes[0]);
+  parsePreviewCreditCollection(collection);
+  assert.deepEqual(collection, creditCollection(plain.writes[0]), "same purchases, directions, cards, and balance as without the zero rows");
+
+  const oneSign = await attachedRun({ ...PAGES, 0: withCurrentRow(CURRENT.replace("-200", "200"), currentRow(4, "10/08", "10/09", "合成驗證", "-0", "正卡/1234")) });
+  assert.ok(
+    creditCollection(oneSign.writes[0]).accounts[0]!.purchases.every((purchase) => purchase.direction === "unknown"),
+    "a negative zero is not a second sign",
+  );
+});
+
+test("a zero-value card row with an unsupported cell still fails before write", async () => {
+  const plainAmount = CURRENT.replace("<th>台幣金額</th>", "<th>金額</th>");
+  const usdZero = "<tr><td>4</td><td>10/08</td><td>10/09</td><td>合成驗證</td><td>US</td><td>USD</td><td>0.01</td><td>0</td><td>正卡/1234</td></tr>";
+  await failsBeforeWrite({ ...PAGES, 0: withCurrentRow(plainAmount, usdZero) }, "source-validation-failed", /unexpected-response.*billed in USD/u);
+  await failsBeforeWrite({ ...PAGES, 0: withCurrentRow(CURRENT, currentRow(4, "10/08", "1O/09", "合成驗證", "0", "正卡/1234")) }, "source-validation-failed", /unexpected-response.*入帳日 is not a date/u);
+  await failsBeforeWrite({ ...PAGES, 0: withCurrentRow(CURRENT, currentRow(4, "1O/08", "10/09", "合成驗證", "0", "正卡/1234")) }, "source-validation-failed", /unexpected-response.*no consume date/u);
+  const zeroOnlyBill = bill("115/08", "2026/08/25", "2026/09/10", "0", "0", billRow("08/20", "08/21", "合成調整", "0"));
+  await failsBeforeWrite({ ...PAGES, 2: zeroOnlyBill.replace("新臺幣金額", "金額") }, "source-validation-failed", /missing-currency.*names no currency/u);
+});
+
+test("a date that is not on the calendar fails before write", async () => {
+  for (const consume of ["13/05", "115/13/05", "02/30"]) {
+    await failsBeforeWrite({ ...PAGES, 0: withCurrentRow(CURRENT, currentRow(4, consume, "", "合成超商", "100", "正卡/1234")) }, "source-validation-failed", /unexpected-response.*consume date is not a date/u);
+  }
+  // A card header or subtotal row has no date in its consume cell, so a bad date is never skipped as one.
+  await failsBeforeWrite({ ...PAGES, 0: withCurrentRow(CURRENT, currentRow(4, "13/05", "", "本期合成", "100", "****1234")) }, "source-validation-failed", /unexpected-response.*consume date is not a date/u);
+  await failsBeforeWrite({ ...PAGES, 0: withCurrentRow(CURRENT, currentRow(4, "10/08", "13/09", "合成超商", "100", "正卡/1234")) }, "source-validation-failed", /unexpected-response.*入帳日 is not a date/u);
+  for (const closing of ["2026/13/25", "2026/02/30"]) {
+    await failsBeforeWrite({ ...PAGES, 1: BILL_SEP.replace("2026/09/25", closing) }, "source-validation-failed", /unexpected-response.*帳單結帳日 is not a date/u);
+  }
+  await failsBeforeWrite({ ...PAGES, 2: BILL_AUG.replace("2026/09/10", "115/13/10") }, "source-validation-failed", /unexpected-response.*繳款截止日 is not a date/u);
+});
+
+test("a statement page without a closing or due date label writes no statement and keeps its rows", async () => {
+  const plain = creditCollection((await attachedRun(PAGES)).writes[0]).accounts[0]!;
+  for (const label of ["<p>帳單結帳日：2026/09/25</p>", "<p>繳款截止日：2026/10/10</p>"]) {
+    const { run, writes } = await attachedRun({ ...PAGES, 1: BILL_SEP.replace(label, "") });
+    assert.deepEqual(run.products, [{ typeId: "credit_card", status: "success", itemCount: 1, committedCount: 1 }], label);
+    const account = creditCollection(writes[0]).accounts[0]!;
+    assert.deepEqual(account.statements, [], label);
+    assert.deepEqual(account.purchases, plain.purchases, label);
+  }
+});
+
+test("a malformed zero-like card amount still fails before write", async () => {
+  for (const amount of ["0e0", "0.0.0", "0,0"]) {
+    await failsBeforeWrite({ ...PAGES, 0: CURRENT.replace(">230<", `>${amount}<`) }, "source-validation-failed", /malformed-amount.*card row amount/u);
+  }
 });
 
 test("a missing balance operand fails before write", async () => {
