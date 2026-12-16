@@ -451,12 +451,12 @@ An Attached Preview Product (ADR 0051) of the verified E.SUN credit-card workflo
   - `not_held` is reported only when both pre-queries answer `S001` with E.SUN's no-account wording for that kind (「查無臺幣帳號」 or 「尚未開立臺幣帳戶」, and the foreign-currency equivalents). One kind without an account is skipped and the other is collected. `S001` with any other wording fails, as all-set-tw does.
   - Currency is fixed to TWD for `twCurrInfo`, because the NT-dollar query serves NT-dollar accounts only and names no currency. A `twCurrInfo.currency` or row `currency`, if present, is used instead. Foreign rows take their own `currency`, or the account's only currency when the row has none.
   - all-set-tw's `totalTWBalance` fallback for a foreign account without `currInfoList` is not used, because it is an NT-dollar equivalent, not a balance in the account's currency.
-  - The direction comes from `debitCredit`: `CR` is an inflow and `DR` an outflow. A row without `debitCredit` keeps its lexeme with direction `unknown`. Any other code, or a signed amount beside a code, fails.
-  - `txDate` is a Gregorian `YYYY/MM/DD` or `YYYY-MM-DD` date, and `txTime`, when present, a local `HH:MM:SS` time, both read as Taipei local time.
+  - The direction comes from `debitCredit`: `CR` is an inflow, and `DB` (the portal's real debit code) or `DR` an outflow. A row without `debitCredit` keeps its lexeme with direction `unknown`. Any other code, or a signed amount beside a code, fails.
+  - `txDate` is a Gregorian `YYYY/MM/DD` or `YYYY-MM-DD` date, and `txTime`, when present, a local `HH:MM:SS` time, both read as Taipei local time. A foreign-currency row has neither and carries one `date` of the form `YYYY/MM/DD HH:MM:SS` instead.
   - Rows have no transaction id. The row key is the date, a hash of date and time, currency, direction, amount, `balance`, `detailTitle`, and `passbookRemark`, and an occurrence counter for identical rows in one account.
   - all-set-tw falls back to the pre-query's rows when the search answers another code or an empty first page. This source fails instead, because the pre-query covers only a default window.
   - all-set-tw stops after six pages without failing. This source stops at the first short page and fails at 20 full pages. That `startIndex` is 1-based and advances by the page size follows all-set-tw and is unconfirmed.
-  - That the search accepts a three-month range is unconfirmed; all-set-tw asks for three months back from today.
+  - Confirmed against a live account (2026-12): the search takes `startDate` and `endDate` as `YYYY-MM-DD` and answers `0999` (`未知錯誤`) to `YYYY/MM/DD`; it accepts a three-month range. `home/init` answers `0000` with a null `resultBody`, so only its result code is read.
   - No structure report is produced: an attached product has no `observe()` sink, so a live failure shows only its typed outcome. Rerun `npm run probe:esun-deposit` on an account with deposits to see the shapes.
 
 ### Cathay (國泰世華) attached products
