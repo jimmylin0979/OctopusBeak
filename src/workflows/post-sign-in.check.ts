@@ -62,7 +62,7 @@ async function withPost(
             <div class="codes_img"><img src="${PIXEL}" style="width: 142px; height: 48px" alt="iPost CAPTCHA" /></div>
             <div class="loginbtn"><a href="#" onclick="go(); return false;">登入</a></div>
           </div>
-          <a id="detail" class="btn_td_orange_dtl" href="#" ${options.signedIn ? "" : "hidden"}>帳戶明細</a>
+          <div class="css_tr"><span>000000-0 000000-0</span> <a id="detail" class="btn_td_orange_dtl" href="#" ${options.signedIn ? "" : "hidden"}>帳戶明細</a></div>
           <button id="notice" type="button" class="css_btn_class" ng-click="closeBox()" onclick="this.remove()">關閉</button>
           <script>
             window.answers = [];
