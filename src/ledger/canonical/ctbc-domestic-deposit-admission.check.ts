@@ -93,3 +93,24 @@ test("a CTBC capture with rows and no human attestation is refused with its diag
     },
   );
 });
+
+test("a CTBC zero-amount line is skipped while its neighbours are admitted, and a both-non-zero line is still refused", () => {
+  const zero = ["2026/07/03", "2026/07/03", "11:00:00", "synthetic note", "0", "0.00", "11,000", ""];
+  const verdict = admitCtbcDomesticDepositFinancialCapture({
+    capture: capture([response(0, "0000", [row, zero]), response(1, "9201", [])]),
+    captureId: "ctbc-financial-ctbc-synthetic",
+    sourceCaptureId: "ctbc-synthetic",
+    humanAttestation: CTBC_HUMAN_ATTESTED_V1_MANIFEST,
+  });
+  assert.equal(verdict.capture?.records.length, 1);
+  const both = ["2026/07/03", "2026/07/03", "11:00:00", "synthetic note", "5", "7", "11,000", ""];
+  assert.throws(
+    () => admitCtbcDomesticDepositFinancialCapture({
+      capture: capture([response(0, "0000", [row, both]), response(1, "9201", [])]),
+      captureId: "ctbc-financial-ctbc-synthetic",
+      sourceCaptureId: "ctbc-synthetic",
+      humanAttestation: CTBC_HUMAN_ATTESTED_V1_MANIFEST,
+    }),
+    /amount-direction-invalid/u,
+  );
+});

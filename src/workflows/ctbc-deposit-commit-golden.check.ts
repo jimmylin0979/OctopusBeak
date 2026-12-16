@@ -178,3 +178,137 @@ test("CTBC capture with only empty accounts commits source-only and skips curren
   assert.equal(result.balanceReads, 0);
   await assertDepositCommitGolden("ctbc-all-empty-source-only", result.recorded);
 });
+
+/** The run wraps a collector failure; the reason is on the cause. */
+async function assertRefusal(attempt: Promise<unknown>, expected: RegExp): Promise<void> {
+  const error = await attempt.then(() => null, (thrown: unknown) => thrown);
+  assert.ok(error instanceof Error, "the run should have failed");
+  assert.match(`${error.message} ${String((error.cause as Error | undefined)?.message ?? "")}`, expected);
+}
+
+test("CTBC zero-amount line beside normal lines is skipped and the account still commits", async () => {
+  const result = await run([
+    account(accountA, [
+      [
+        detail("2026/07/03", "09:08:07", "Synthetic salary", "0", "1,234", "5,678"),
+        detail("2026/07/10", "10:00:00", "Synthetic zero-amount note", "0", "0", "5,678"),
+        detail("2026/07/15", "13:00:00", "Synthetic rent", "800", "0", "4,878"),
+      ],
+      [detail("2026/08/02", "10:11:12", "Synthetic transfer", "0", "122", "5,000")],
+    ]),
+  ], [currentBalance(accountA, "5000")]);
+  assert.equal(result.output.status, "financial-admitted");
+  await assertDepositCommitGolden("ctbc-zero-amount-line-skipped", result.recorded);
+});
+
+test("CTBC account whose lines are all zero-amount is left out and the other account commits, overview listing it too", async () => {
+  const result = await run([
+    account(accountA, [
+      [detail("2026/07/03", "09:08:07", "Synthetic salary", "0", "1,234", "5,678")],
+      [detail("2026/08/09", "11:22:33", "Synthetic utility", "78", "0", "5,600")],
+    ]),
+    account(accountB, [
+      [detail("2026/07/20", "08:00:00", "Synthetic zero-amount note", "0.00", "0.00", "700")],
+      "no-data",
+    ]),
+  ], [currentBalance(accountA, "5600"), currentBalance(accountB, "700")]);
+  assert.equal(result.output.status, "financial-admitted");
+  assert.equal(result.output.counts?.skippedAccountCount, 1);
+  await assertDepositCommitGolden("ctbc-zero-amount-only-account-left-out", result.recorded);
+});
+
+test("CTBC unmatched overview balance of an account that was not left out still fails", async () => {
+  await assertRefusal(
+    run([
+      account(accountA, [
+        [detail("2026/07/03", "09:08:07", "Synthetic salary", "0", "1,234", "5,678")],
+        [],
+      ]),
+    ], [currentBalance(accountA, "5678"), currentBalance(accountB, "700")]),
+    /no admitted account identity/u,
+  );
+});
+
+test("CTBC line with both amounts non-zero is still rejected", async () => {
+  await assertRefusal(
+    run([
+      account(accountA, [
+        [detail("2026/07/03", "09:08:07", "Synthetic malformed", "5", "7", "5,678")],
+        [],
+      ]),
+    ], [currentBalance(accountA, "5678")]),
+    /amount-direction-invalid/u,
+  );
+});
+
+test("CTBC line with a malformed amount is still rejected", async () => {
+  await assertRefusal(
+    run([
+      account(accountA, [
+        [detail("2026/07/03", "09:08:07", "Synthetic malformed", "abc", "0", "5,678")],
+        [],
+      ]),
+    ], [currentBalance(accountA, "5678")]),
+    /amount-direction-invalid/u,
+  );
+});
+
+test("CTBC run where every account has only zero-amount lines fails and names them", async () => {
+  await assertRefusal(
+    run([account(accountA, [[detail("2026/07/03", "09:08:07", "Synthetic zero-amount note", "0", "0", "5,678")], []])], []),
+    /only zero-amount lines.*0001/su,
+  );
+});
+
+const zeroLine = (memo: string, date = "2026/07/20", balance = "700") =>
+  detail(date, "08:00:00", memo, "0", "0", balance);
+
+/** A copy of a zero-amount account whose first row is changed to a source-invalid one. */
+function badZeroRows(): ReadonlyMap<string, () => CtbcObservedAccountCapture> {
+  const make = (row: CtbcDetailRow, shorten = false) => () => {
+    const capture = account(accountB, [[row], "no-data"]);
+    if (shorten) capture.responses[0]!.rows[0]!.values.length = 6;
+    return capture;
+  };
+  return new Map([
+    ["bad date", make(zeroLine("Synthetic zero-amount note", "2026/13/45"))],
+    ["missing balance", make(zeroLine("Synthetic zero-amount note", "2026/07/20", ""))],
+    ["cancellation marker", make(zeroLine("Synthetic 取消 note"))],
+    ["too few fields", make(zeroLine("Synthetic zero-amount note"), true)],
+  ]);
+}
+
+for (const [name, bad] of badZeroRows()) {
+  test(`CTBC account with only zero-amount lines is rejected, not left out, when a line has ${name}`, async () => {
+    await assertRefusal(
+      run([
+        account(accountA, [[detail("2026/07/03", "09:08:07", "Synthetic salary", "0", "1,234", "5,678")], "no-data"]),
+        bad(),
+      ], [currentBalance(accountA, "5678"), currentBalance(accountB, "700")]),
+      /admission blocked|source admission|invalid|unsupported/iu,
+    );
+  });
+
+  test(`CTBC mixed account is rejected when its zero-amount line has ${name}`, async () => {
+    const mixed = bad();
+    const normal = account(accountB, [[detail("2026/07/21", "09:00:00", "Synthetic salary", "0", "50", "750")], "no-data"]);
+    mixed.responses[0]!.rows.unshift(normal.responses[0]!.rows[0]!);
+    mixed.responses[0]!.responseShape = ctbcResponseShape({ code: "0000", rsData: { detailList: mixed.responses[0]!.rows as never, nextKey: "" } });
+    await assertRefusal(
+      run([mixed], [currentBalance(accountB, "700")]),
+      /admission blocked|source admission|invalid|unsupported/iu,
+    );
+  });
+}
+
+test("CTBC zero-amount account whose lines are '-0' or blank is rejected, not left out", async () => {
+  for (const [out, inn] of [["-0", "0"], ["", "0"]] as const) {
+    await assertRefusal(
+      run([
+        account(accountA, [[detail("2026/07/03", "09:08:07", "Synthetic salary", "0", "1,234", "5,678")], "no-data"]),
+        account(accountB, [[detail("2026/07/20", "08:00:00", "Synthetic note", out, inn, "700")], "no-data"]),
+      ], [currentBalance(accountA, "5678"), currentBalance(accountB, "700")]),
+      /amount-direction-invalid/u,
+    );
+  }
+});
