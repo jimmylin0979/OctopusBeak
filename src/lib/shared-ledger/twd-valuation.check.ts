@@ -5,6 +5,7 @@ import { readLiabilitiesSummary } from "../liabilities/liabilities-summary.ts";
 import { indexExchangeRates } from "../shared-money/exchange-rates.ts";
 import { NO_PROVENANCE } from "./provenance.ts";
 import {
+  allocationMemberShare,
   currentNetPosition,
   readAssetAllocation,
   readLiabilityAllocation,
@@ -120,4 +121,21 @@ test("liabilities fold into one slice per kind that lists its accounts, largest 
   assert.deepEqual(liabilities.slices.map((slice) => [slice.kind, slice.value, slice.share]), [["loan", 1500, 0.75], ["credit-card", 500, 0.25]]);
   assert.deepEqual(liabilities.slices.map((slice) => slice.accounts.map((member) => member.account.id)), [["loan-b", "loan-a"], ["card-b", "card-a"]],
     "a paid-off card owes nothing and is not part of a slice");
+});
+
+test("a negative account in a tile keeps its balance but has no share, and the positive ones still add to the tile", () => {
+  const rates = indexExchangeRates([]);
+  const allocation = readAssetAllocation([
+    account("margin", "crypto", twd(-300)),
+    account("wallet", "crypto", twd(1500)),
+    account("coins", "crypto", twd(500)),
+  ], rates, "2026-10-05");
+  const [tile] = allocation.slices;
+  const members = tile.accounts.map(({ account: member, value }) => ({ id: member.id, value, share: allocationMemberShare(value, tile.value) }));
+  assert.deepEqual(members.map((member) => member.id), ["wallet", "coins", "margin"]);
+  assert.equal(members.find((member) => member.id === "margin")?.value, -300, "the balance still shows");
+  assert.equal(members.find((member) => member.id === "margin")?.share, null, "no negative share");
+  assert.equal(members.find((member) => member.id === "wallet")?.share, 1500 / tile.value);
+  assert.equal(allocationMemberShare(0, 100), null);
+  assert.equal(allocationMemberShare(50, 0), null);
 });

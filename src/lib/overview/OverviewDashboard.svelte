@@ -13,7 +13,7 @@ import { formatTwd } from "$lib/shared-money/money.ts";
   import { awaitingFirstData } from "$lib/shared-ledger/first-data.ts";
   import { accountKindLabel, accountShortLabel, localizeAccount } from "$lib/shared-accounts/localize-account.ts";
   import { institutionLogo } from "$lib/institutions/institutions.ts";
-  import type { AllocationMember } from "$lib/shared-ledger/twd-valuation.ts";
+  import { allocationMemberShare, type AllocationMember } from "$lib/shared-ledger/twd-valuation.ts";
   import DashboardShell from "$lib/shared-shell/components/DashboardShell.svelte";
   import EmptySourceBanner from "$lib/shared-shell/components/EmptySourceBanner.svelte";
   import { formatAmountLines, formatMoney } from "$lib/shared-money/money.ts";
@@ -81,7 +81,7 @@ import { formatTwd } from "$lib/shared-money/money.ts";
       ...memberNames(account, dictionary),
       logo: institutionLogo(account.institutionKey),
       value,
-      share: total > 0 ? value / total : 0,
+      share: allocationMemberShare(value, total),
     }));
   }
 

@@ -8,7 +8,7 @@
     share: number;
     color: string;
     /** The accounts the tile adds up, largest first; `share` is of the tile. */
-    members: { key: string; label: string; short: string; logo: LogoKey | null; value: number; share: number }[];
+    members: { key: string; label: string; short: string; logo: LogoKey | null; value: number; share: number | null }[];
   };
 </script>
 
@@ -178,7 +178,11 @@ import { formatTwd } from "$lib/shared-money/money.ts";
               <!-- The logo names the Institution, so beside it only the account and its last four digits show; a screen reader hears the full name. -->
               <span class="member-name">{#if member.logo}<InstitutionLogo institution={member.logo} size={16} /><span class="visually-hidden">{member.label}</span><span aria-hidden="true">{member.short}</span>{:else}<span>{member.label}</span>{/if}</span>
               <span class="member-value money" data-sensitive>{formatTwd(member.value, $locale)}</span>
-              <span class="member-share num" data-sensitive>{formatShare(member.share, $locale)}</span>
+              {#if member.share === null}
+                <span class="member-share not-counted">{$t.overview.shareNotCounted}</span>
+              {:else}
+                <span class="member-share num" data-sensitive>{formatShare(member.share, $locale)}</span>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -335,7 +339,7 @@ import { formatTwd } from "$lib/shared-money/money.ts";
 
   .breakdown li {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto 44px;
+    grid-template-columns: minmax(0, 1fr) auto minmax(44px, auto);
     align-items: center;
     gap: var(--space-2);
   }
@@ -360,6 +364,10 @@ import { formatTwd } from "$lib/shared-money/money.ts";
   .member-share {
     color: rgb(255 255 255 / 0.72);
     text-align: right;
+  }
+
+  .member-share.not-counted {
+    white-space: nowrap;
   }
 
   .breakdown-more {

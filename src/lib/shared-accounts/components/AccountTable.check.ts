@@ -55,3 +55,7 @@ test("liability tables can filter investment-kind margin accounts and expose car
   assert.match(source, /selectedAccount\.creditCard/);
   assert.match(source, /CreditCardStatementsModal/);
 });
+
+test("the account table moves negative asset accounts after the others whatever the sort", () => {
+  assert.match(source, /return negativeAssetsLast\(ordered\)/);
+});
