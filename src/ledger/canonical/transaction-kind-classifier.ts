@@ -1,3 +1,5 @@
+import type { TransactionKindCode } from "./transaction-taxonomy.ts";
+
 /**
  * SQLite-free bank transaction classifier shared by the canonical and PGlite
  * enrichment writers.  The persistence modules add relation-aware evidence;
@@ -70,12 +72,81 @@ export function carriesCurrencyExchangeLabel(description: string | null | undefi
 const INVESTMENT_SETTLEMENT_LABEL = /^(?:複委託|交割股款)$/u;
 const DIVIDEND_LABEL = /^(?:[A-Za-z][A-Za-z0-9.]{0,9}息|.{0,6}配息)$/u;
 const DEPOSIT_INTEREST_LABEL = /^(?:存款|活存)息$/u;
+/**
+ * A bank's own fee line, such as 跨行手續費 or 匯款手續費. Its label names the
+ * transfer it charged for, so it is read before the transfer keywords. A
+ * label that waives or includes the fee, such as 跨行轉帳免手續費 or
+ * 跨行轉帳 含手續費, is the transfer.
+ */
+const FEE_LABEL = /(?<![免含])(?:手續費|服務費)$/u;
 
-export function classifyBankTransactionKind(input: TransactionKindClassifierInput): Readonly<{
-  value: string;
-  evidenceKind: "bank-rule";
-  sourceField: string;
-}> {
+type Direction = TransactionKindClassifierInput["direction"];
+
+/**
+ * Fixed labels one bank writes, read by the account's Institution (ADR 0173).
+ * A label maps to a Kind only in the direction listed; in the other it reads
+ * like any other description. A transfer label cannot say whose account the
+ * money went to, so it gives `transfer.external` or a bare `transfer`, both
+ * weak in Cash flow (ADR 0137). A bill label cannot say which bill, so its
+ * `payment.bill` is weak there too.
+ */
+type LabelKinds = ReadonlyMap<string, Readonly<Partial<Record<Direction, TransactionKindCode>>>>;
+const INSTITUTION_LABEL_KINDS: ReadonlyMap<string, LabelKinds> = new Map<string, LabelKinds>([
+  ["fubon", new Map([
+    ["行動跨轉", { outflow: "transfer.external" }],
+    ["CD轉收", { inflow: "transfer.external" }],
+    ["匯入款", { inflow: "transfer.external" }],
+    ["轉支", { outflow: "transfer" }],
+    ["繳費", { outflow: "payment.bill" }],
+  ])],
+  ["hncb", new Map([
+    ["繳費", { outflow: "payment.bill" }],
+    ["線上繳", { outflow: "payment.bill" }],
+    ["網路轉", { inflow: "transfer", outflow: "transfer" }],
+  ])],
+]);
+
+/**
+ * What an Institution's label may refine: the direction fallback, or a
+ * transfer Kind a keyword gave. Any other result was decided by a grammar, a
+ * label or a keyword that names the row more precisely, and stays.
+ */
+const LABEL_REFINABLE_KINDS: ReadonlySet<string> = new Set(["purchase", "receipt", "transfer", "transfer.external"]);
+
+function institutionLabelKind(input: TransactionKindClassifierInput): TransactionKindCode | undefined {
+  const labels = input.institutionKey === undefined ? undefined : INSTITUTION_LABEL_KINDS.get(input.institutionKey);
+  return labels?.get(bankLabel(input.description?.normalize("NFKC")))?.[input.direction];
+}
+
+const feeKind = (text: string) =>
+  /投資|證券|股票|基金|複委託|commission/iu.test(text) ? "fee.investment"
+    : /信用卡|卡片|card/iu.test(text) ? "fee.card"
+    : "fee.bank";
+
+/**
+ * The Kinds a `source_description` rule proves from the whole description,
+ * not its label: Fubon's card-bill payment line, Yuanta's fund subscription
+ * debit, and a card issuer's payment credit. Every other `source_description`
+ * rule reads the label alone. A new whole-description rule belongs here, so
+ * the transaction detail shows the text that proved its Kind.
+ */
+export const WHOLE_DESCRIPTION_KINDS: ReadonlySet<string> = new Set(["payment.credit_card", "investment.trade.buy"]);
+
+type BankRuleKind = Readonly<{ value: string; evidenceKind: "bank-rule"; sourceField: string }>;
+
+/**
+ * A deposit row's Kind from its bank's description rules. An Institution's
+ * fixed label (ADR 0173) applies last, and only where the other rules found
+ * nothing more specific than a fallback or a weak transfer.
+ */
+export function classifyBankTransactionKind(input: TransactionKindClassifierInput): BankRuleKind {
+  const ruled = classifyByDescriptionRules(input);
+  if (!LABEL_REFINABLE_KINDS.has(ruled.value)) return ruled;
+  const labelled = institutionLabelKind(input);
+  return labelled === undefined ? ruled : { value: labelled, evidenceKind: "bank-rule", sourceField: "source_description" };
+}
+
+function classifyByDescriptionRules(input: TransactionKindClassifierInput): BankRuleKind {
   const text = [input.description, payloadText(input.sourcePayload)]
     .filter((value): value is string => Boolean(value && value.trim()))
     .join(" ")
@@ -116,6 +187,8 @@ export function classifyBankTransactionKind(input: TransactionKindClassifierInpu
     return { value: "income.dividend", evidenceKind: "bank-rule", sourceField: "source_description" };
   if (direction === "inflow" && DEPOSIT_INTEREST_LABEL.test(label))
     return { value: "interest.earned", evidenceKind: "bank-rule", sourceField: "source_description" };
+  if (FEE_LABEL.test(label))
+    return { value: feeKind(text), evidenceKind: "bank-rule", sourceField: "source_description" };
   if (/(自轉|自動轉帳|本人(?:帳戶|轉帳|匯款)|同名(?:轉帳|帳戶)|自有帳戶|轉入本人|轉出本人)/u.test(text))
     return { value: "transfer.internal", evidenceKind: "bank-rule", sourceField: "source_kind" };
   if (/(匯款|電匯|跨行|ach|wire|swift|remittance|轉出至|轉入自)/iu.test(text))
@@ -139,13 +212,7 @@ export function classifyBankTransactionKind(input: TransactionKindClassifierInpu
       return { value: "investment.trade.buy", evidenceKind: "bank-rule", sourceField: "source_kind" };
   }
   if (/(手續費|服務費|管理費|費用|fee|commission)/iu.test(text))
-    return {
-      value: /投資|證券|股票|基金|複委託|commission/iu.test(text)
-        ? "fee.investment"
-        : /信用卡|卡片|card/iu.test(text) ? "fee.card" : "fee.bank",
-      evidenceKind: "bank-rule",
-      sourceField: "source_kind",
-    };
+    return { value: feeKind(text), evidenceKind: "bank-rule", sourceField: "source_kind" };
   if (/(利息|interest)/iu.test(text))
     return { value: direction === "inflow" ? "interest.earned" : "interest.charged", evidenceKind: "bank-rule", sourceField: "source_kind" };
   if (/(退款|退刷|退回|refund)/iu.test(text))

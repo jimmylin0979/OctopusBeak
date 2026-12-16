@@ -119,6 +119,8 @@ function snapshotPage(
       category: assetType,
       columns: [],
       sourceRowsComplete: true,
+      declaredColumns: [],
+      fieldDeclarations: 0,
       rows: trade ? [] : [{
         "交易帳號": "984C-0123457",
         "股票代號": "2330",
@@ -184,7 +186,7 @@ test("dates a holding page without an end date by its start date", async () => {
 test("stages nothing from an incomplete read", async () => {
   for (const [scope, holding, trade] of [
     ["a holding page from another route", snapshotPage("Stock", { url: "https://global.yuanta.com.tw/NexusWebTrade/AssetReport/Error" }), snapshotPage("StockTrade")],
-    ["a trade page with remote rows", snapshotPage("Stock"), snapshotPage("StockTrade", { grids: [{ gridId: "gridStock", category: "Stock", columns: [], rows: [], sourceRowsComplete: false }] })],
+    ["a trade page with remote rows", snapshotPage("Stock"), snapshotPage("StockTrade", { grids: [{ gridId: "gridStock", category: "Stock", columns: [], rows: [], sourceRowsComplete: false, declaredColumns: [], fieldDeclarations: 0 }] })],
     ["a trade page for another period", snapshotPage("Stock"), snapshotPage("StockTrade", { endDate: "2026/08/30" })],
   ] as const) {
     const staged: PGliteWorkflowRunItem[] = [];
@@ -415,6 +417,8 @@ const completeHoldingPage = {
       columns: [],
       rows: [],
       sourceRowsComplete: true,
+      declaredColumns: [],
+      fieldDeclarations: 0,
     },
   ],
 };
@@ -441,6 +445,85 @@ test("rejects a partial YuanTa holdings capture", () => {
     isCompleteHoldingCapture([completeHoldingPage], ["Stock", "Bond"]),
     false,
   );
+});
+
+const holdingGridHtml = (assetType: string, gridId: string, options: string) => `<script>
+var currAssetType = '${assetType}';
+var startDate = '2026/08/01';
+var endDate = '2026/08/31';
+$('#${gridId}').kendoGrid({ ${options} });
+</script>`;
+const holdingUrl = (assetType: string) => `https://global.yuanta.com.tw/NexusWebTrade/AssetReport/${assetType}`;
+
+const bondGridOptions = `
+    dataSource: { data: [{ "TargetStockID_C1": "SYN-BOND", "Amount_C4": "10", "TransactionCost_C9": "1,000.00", "PresentValue_C45": "1,012.50",
+      "Currency_C3": "USD", "UnrealizedGain_C11": "12.50", "TransactionCost_C17": "100.00" }] },
+    columns: [
+      { field: 'TargetStockID_C1', title: '商品代號' },
+      { title: '買入成本', format: '{0:n2}', field: 'TransactionCost_C9' },
+      { field: "PresentValue_C45", width: 120, title: "原幣現值" },
+      { title: '交易幣別', field: 'Currency_C3' },
+      { field: "UnrealizedGain_C11", title: "未實現損益 (原幣)" },
+      { title: '成本價格', field: 'TransactionCost_C17' },
+      { field: 'Amount_C4', title: '面額/股數' }
+    ]`;
+
+test("a cost grid gains only the cost and gain columns the pattern missed, after every column it read", () => {
+  const [grid] = parseReportPage(holdingGridHtml("Oversea", "gridBond", bondGridOptions), holdingUrl("Oversea"), "Oversea").grids;
+  assert.deepEqual(grid?.columns, [
+    { field: "TargetStockID_C1", title: "商品代號" },
+    { field: "Amount_C4", title: "面額/股數" },
+    { field: "TransactionCost_C9", title: "買入成本" },
+    { field: "UnrealizedGain_C11", title: "未實現損益 (原幣)" },
+  ], "the value, currency and every other missed column stay unread");
+  assert.deepEqual(grid?.rows, [{ 商品代號: "SYN-BOND", "面額/股數": "10", 買入成本: "1,000.00", "未實現損益 (原幣)": "12.50" }]);
+
+  const [other] = parseReportPage(holdingGridHtml("Bond", "gridBond", bondGridOptions), holdingUrl("Bond"), "Bond").grids;
+  assert.deepEqual(other?.columns, [
+    { field: "TargetStockID_C1", title: "商品代號" },
+    { field: "Amount_C4", title: "面額/股數" },
+  ], "a grid that reports no cost reads only what the pattern reads");
+});
+
+test("a trade grid reads only the columns the pattern reads, so its fingerprint fields do not change", () => {
+  const page = parseReportPage(`<script>
+var currAssetType = 'Oversea';
+var currTradeType = 'OverseaTrade';
+var queryDateType = '6';
+var startDate = '2026/08/01';
+var endDate = '2026/08/31';
+$('#gridOversea').kendoGrid({
+  dataSource: { data: [{ "TradeDate_T2": "2026/08/30", "StockID_T3": "SYN1", "TradeType_T5": "買進", "Fee": "15", "SettlementCurrency_T16": "USD" }] },
+  columns: [
+    { field: 'TradeDate_T2', title: '交易日期' },
+    { field: 'StockID_T3', title: '股票代號' },
+    { field: 'TradeType_T5', title: '交易類別' },
+    { field: 'Fee', format: '{0:n0}', title: '手續費' },
+    { title: '買入成本', field: 'Fee' },
+    { field: 'SettlementCurrency_T16', title: '交割幣別' }
+  ]
+});
+</script>`, "https://global.yuanta.com.tw/NexusWebTrade/AssetReport/OverseaTrade", "OverseaTrade");
+  assert.deepEqual(page.grids[0]?.columns.map((column) => column.field), ["TradeDate_T2", "StockID_T3", "TradeType_T5", "SettlementCurrency_T16"]);
+  const [row] = normalizeTradeRows([page], { startDate: "2026/08/01", endDate: "2026/08/31" });
+  assert.equal(row?.fee, "", "the fee written in another shape stays unread, as on main");
+});
+
+test("keeps reading the column pairs a grid writes outside its column block", () => {
+  const page = parseReportPage(holdingGridHtml("SecuritiesLending", "gridBorrow", `
+    dataSource: { data: [{ "StockID": "SYN1", "Lots": "1000", "Note": "synthetic" }] },
+    columns: [{ field: 'StockID', title: '證券代號' }, { field: 'Lots', title: '股數' }],
+    detailInit: function (e) {
+      $('<div/>').appendTo(e.detailCell).kendoGrid({ columns: [{ field: 'Note', title: '備註' }] });
+    }`), holdingUrl("SecuritiesLending"), "SecuritiesLending");
+  const [grid] = page.grids;
+  assert.deepEqual(grid?.columns, [
+    { field: "StockID", title: "證券代號" },
+    { field: "Lots", title: "股數" },
+    { field: "Note", title: "備註" },
+  ]);
+  assert.equal(grid?.declaredColumns.length, 2);
+  assert.deepEqual(grid?.rows, [{ 證券代號: "SYN1", 股數: "1000", 備註: "synthetic" }]);
 });
 
 test("requires inline, fully declared trade-grid rows before admitting query completeness", () => {
@@ -568,6 +651,8 @@ test("normalizes both affected C-format accounts from source trade rows", () => 
             category: "Stock",
             columns: [],
             sourceRowsComplete: true,
+            declaredColumns: [],
+            fieldDeclarations: 0,
             rows: [
               {
                 交易日期: "2026/08/29",
@@ -715,6 +800,8 @@ test("does not treat missing or unsupported live MarketNo as US settlement evide
             category: "Oversea",
             columns,
             sourceRowsComplete: true,
+            declaredColumns: [],
+            fieldDeclarations: 0,
             rows: normalizeRows(
               [
                 { 交易日期: "2026/08/30", MarketNo: 0 },
@@ -796,6 +883,81 @@ test("complete Yuanta Trade capture preserves duplicate fills and stable group s
   );
   assert.equal(shifted.transactions.length, 3);
   assert.equal(shifted.occurrenceGroupCoverage?.length, 2);
+});
+
+const KEPT_ACCOUNT = "984C-0123457";
+const keptTrade = (cells: Record<string, string>) => ({
+  "交易帳號": KEPT_ACCOUNT, "股票代號": "SYN-TRADE", "股票名稱": "SYNTHETIC TRADE", "幣別": "TWD", "價格": "100",
+  ...cells,
+});
+
+test("a capture that passes today keeps its record keys, occurrence keys and amounts, a buy's negative cash and a sell's negative quantity included", async () => {
+  const staged: PGliteWorkflowRunItem[] = [];
+  await stageYuantaTrade(
+    {
+      holdings: [
+        snapshotPage("Stock"),
+        snapshotPage("Oversea", { grids: [{
+          gridId: "gridStock", category: "Stock", columns: [], sourceRowsComplete: true, declaredColumns: [], fieldDeclarations: 0,
+          rows: [{
+            "交易帳號": KEPT_ACCOUNT, "商品代號": "SYN-FOREIGN", "商品名稱": "SYNTHETIC FOREIGN", "交易幣別": "USD",
+            "面額/股數": "10", "原幣現值": "1,250.50", "台幣現值": "40,016", "買入成本": "1,000.25", "未實現損益 (原幣)": "250.25",
+          }],
+        }] }),
+      ],
+      trades: [snapshotPage("StockTrade", { grids: [{
+        gridId: "gridStock", category: "Stock", columns: [], sourceRowsComplete: true, declaredColumns: [], fieldDeclarations: 0,
+        rows: [
+          keptTrade({ "交易日期": "2026/08/10", "交易類別": "買進", "股數": "1,000", "應收付": "-100,142", "交易序號": "SYN-1" }),
+          keptTrade({ "交易日期": "2026/08/11", "交易類別": "賣出", "股數": "-1,000", "應收付": "99,700", "交易序號": "SYN-2" }),
+          keptTrade({ "交易日期": "2026/08/12", "交易類別": "配息", "股數": "0", "現金收入(元)": "1,500.50", "交易序號": "SYN-3" }),
+        ],
+      }] })],
+    },
+    { ...stageInput, holdingTypes: ["Stock", "Oversea"] },
+    yuantaCollectionContext({ now: "2026-09-25T03:04:05.000Z" }),
+    yuantaStagingHandle(staged),
+  );
+  const capture = (staged[0]!.command.request as { capture: InvestmentValidatedCapture }).capture;
+  // Recorded before Yuanta Trade parsed an amount's sign. A later sync must repeat these keys, or it fails with
+  // "A complete occurrence group cannot lose members".
+  assert.deepEqual(capture.holdings.map(({ sourceRecordKey, quantity, valuation, cost }) => [sourceRecordKey, quantity, valuation, cost]), [
+    ["sha256:XIa0LSde3u2N0ZBvSQK5KeFN9q3FQJ3rgXnmdX7EBdY", { coefficient: "10", scale: 0 }, { coefficient: "1000", scale: 0, currency: "TWD" }, undefined],
+    ["sha256:EpYQl1mF8i_4t5xd2C0v4TkZ2cd7cTupBYAf76tfit8", { coefficient: "10", scale: 0 }, { coefficient: "125050", scale: 2, currency: "USD" },
+      { coefficient: "100025", scale: 2, currency: "USD" }],
+  ]);
+  assert.deepEqual(capture.transactions.map((transaction) => [
+    transaction.sourceRecordKey, transaction.occurrenceGroup?.fingerprint, transaction.action, transaction.quantity, transaction.cashEffect,
+  ]), [
+    ["sha256:flKkVsMERcuq-nHTcu_BX13kFQi9eu5YlWTMdG-bxAM", "sha256:cDYCs0uf8s_oF4ffHCPMLLzd_gJYe-ODFf7L5p4stes", "dividend",
+      { coefficient: "0", scale: 0 }, { coefficient: "150050", scale: 2, currency: "TWD" }],
+    ["sha256:8_qxjf_AproHv1OjMzCxdYpJ1BH-ERatvLCFiC3fvd8", "sha256:1aKSj3T9nvpRswGHeD2w0fq-qnGbudGAIwRUJuOe92I", "sell",
+      { coefficient: "1000", scale: 0 }, { coefficient: "99700", scale: 0, currency: "TWD" }],
+    ["sha256:hB6rrqoNF6110nEXbxWE2SuHmhweCcUjVPGmTtbr7Vw", "sha256:18FPL_vwd-gHspv6SrrTKEYA6U6mia-Mjjk7PePL3OM", "buy",
+      { coefficient: "1000", scale: 0 }, { coefficient: "100142", scale: 0, currency: "TWD" }],
+  ]);
+});
+
+test("a trade whose minus sign contradicts its action fails the capture naming the field and action, and stages nothing", async () => {
+  for (const [cells, failure] of [
+    [{ "交易類別": "賣出", "股數": "1,000", "應收付": "-99,700" }, /Yuanta Trade trade cash is negative for a sell\./u],
+    [{ "交易類別": "賣出", "股數": "1,000", "交易價金": "-99,700" }, /Yuanta Trade trade cash is negative for a sell\./u],
+    [{ "交易類別": "配息", "股數": "0", "應收付": "-1,500" }, /Yuanta Trade trade cash is negative for a dividend\./u],
+    [{ "交易類別": "買進", "股數": "-1,000", "應收付": "-100,142" }, /Yuanta Trade trade quantity is negative for a buy\./u],
+    [{ "交易類別": "配息", "股數": "-10", "應收付": "1,500" }, /Yuanta Trade trade quantity is negative for a dividend\./u],
+    [{ "交易類別": "公司活動-移入", "股數": "100", "應收付": "-500" }, /Yuanta Trade trade cash is negative for a corporate action in\./u],
+    [{ "交易類別": "公司活動-移入", "股數": "-100", "應收付": "0" }, /Yuanta Trade trade quantity is negative for a corporate action in\./u],
+  ] as const) {
+    const staged: PGliteWorkflowRunItem[] = [];
+    const trade = snapshotPage("StockTrade", { grids: [{
+      ...snapshotPage("StockTrade").grids[0]!, rows: [keptTrade({ "交易日期": "2026/08/10", ...cells })],
+    }] });
+    await assert.rejects(
+      stageYuantaTrade({ holdings: [snapshotPage("Stock")], trades: [trade] }, stageInput, yuantaCollectionContext(), yuantaStagingHandle(staged)),
+      failure,
+    );
+    assert.deepEqual(staged, [], `${failure} stages nothing`);
+  }
 });
 
 test("holding occurrence identity does not require a buy or sell action", () => {
@@ -891,6 +1053,55 @@ test("falls back to TWD for Yuanta holdings without an original value", () => {
     scale: 0,
     currency: "TWD",
   });
+});
+
+test("a holding with a negative quantity, original value or TWD value fails the capture and stages nothing", async () => {
+  const held = { "交易帳號": "984C-0123457", "股票代號": "SYN-HELD", "股票名稱": "SYNTHETIC HOLDING", "幣別": "TWD", "股數": "10", "市值": "40,000" };
+  for (const [row, failure] of [
+    [{ ...held, "股數": "-10" }, /Yuanta Trade holding quantity is negative\./u],
+    [{ ...held, "幣別": "USD", "原幣現值": "-1,234.56" }, /Yuanta Trade holding original value is negative\./u],
+    [{ ...held, "市值": "-40,000" }, /Yuanta Trade holding TWD value is negative\./u],
+  ] as const) {
+    const staged: PGliteWorkflowRunItem[] = [];
+    const holding = snapshotPage("Stock", { grids: [{ ...snapshotPage("Stock").grids[0]!, rows: [row] }] });
+    await assert.rejects(
+      stageYuantaTrade({ holdings: [holding], trades: [snapshotPage("StockTrade")] }, stageInput, yuantaCollectionContext(), yuantaStagingHandle(staged)),
+      failure,
+    );
+    assert.deepEqual(staged, [], `${failure} stages nothing`);
+  }
+});
+
+test("a holding row from a grid without 交易帳號 is left out as before, so its negative amounts fail nothing", async () => {
+  const staged: PGliteWorkflowRunItem[] = [];
+  const derivative = snapshotPage("Derivative", { grids: [{ ...snapshotPage("Derivative").grids[0]!, rows: [{
+    "商品代號": "SYN-OPTION", "商品名稱": "SYNTHETIC OPTION", "幣別": "TWD", "未平倉口數": "-2", "市值": "-40,000",
+  }] }] });
+  const { counts } = await stageYuantaTrade(
+    { holdings: [snapshotPage("Stock"), derivative], trades: [snapshotPage("StockTrade")] },
+    { ...stageInput, holdingTypes: ["Stock", "Derivative"] },
+    yuantaCollectionContext(),
+    yuantaStagingHandle(staged),
+  );
+  assert.equal(counts.holdingRowCount, 2, "the row is read");
+  const capture = (staged[0]!.command.request as { capture: InvestmentValidatedCapture }).capture;
+  assert.deepEqual(capture.holdings.map((holding) => holding.securityKey), ["yuanta-trade:2330"], "only the account's holding is captured");
+});
+
+test("a holding refuses a negative cost and reads a minus zero as zero", () => {
+  const holding = (cells: Record<string, string>) => mapYuantaTradeCanonicalInvestmentRow(
+    "SANITIZED-ACCOUNT",
+    { as_of_date: "2026-09-02", product_code: "SYN", currency: "USD", quantity: "10", market_value_original: "1,250.50", ...cells },
+    "holding",
+    0,
+  );
+  assert.throws(() => holding({ cost_original: "-1,000.25" }), /Yuanta Trade holding cost is negative\./u);
+  const zero = holding({ quantity: "-0", market_value_original: "-0.00", cost_original: "-0.0" });
+  assert.deepEqual([zero.quantity, zero.valuation, zero.cost], [
+    { coefficient: "0", scale: 0 },
+    { coefficient: "0", scale: 2, currency: "USD" },
+    { coefficient: "0", scale: 1, currency: "USD" },
+  ]);
 });
 
 test("normalizes the explicit provider event labels from live Yuanta trade rows", () => {

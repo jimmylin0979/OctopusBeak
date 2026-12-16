@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseArguments } from "./arguments.ts";
+import { temporaryCorpus } from "./check-fixtures.mjs";
 
 const CLI = fileURLToPath(new URL("../captcha-calibration.ts", import.meta.url));
 
@@ -40,6 +41,25 @@ test("evaluate on an empty corpus says so and creates nothing", async () => {
   assert.equal(result.corpusCreated, false);
 });
 
+test("evaluate reads only the ddddocr candidates of an existing corpus", async () => {
+  const ids = Array.from({ length: 30 }, (_, index) => `grid-${index}`);
+  const candidates = [
+    { strategy: "pre=none|psm=single-line", answer: "12345", confidence: 0.99 },
+    { strategy: "rec=ddddocr", answer: "12345", confidence: 0.9 },
+    { strategy: "rec=ddddocr-common", answer: "54321", confidence: 0.99 },
+  ];
+  const corpus = await temporaryCorpus(ids, { version: 1, bank: "mega", entries: Object.fromEntries(ids.map((id) => [id, {
+    confirmed: { answer: "12345", at: "user" },
+    suggested: { at: "ocr", answer: "12345", agreementCount: 2, candidates },
+  }])) });
+  const result = await runCli(["evaluate", "mega", "--corpus", corpus, "--json"]);
+  assert.equal(result.status, 0, result.stderr);
+  const evaluation = JSON.parse(result.stdout);
+  assert.deepEqual(evaluation.singleStrategyAccuracy.map(({ strategy, correct }) => [strategy, correct]), [["rec=ddddocr", 30]]);
+  assert.ok(evaluation.results.every(({ configuration }) => configuration.strategy === "rec=ddddocr"));
+  assert.deepEqual(evaluation.recommendation.result.configuration, { strategy: "rec=ddddocr", threshold: 0.9 });
+});
+
 test("collect needs --allow-live-source and keeps the count and delay within the politeness limits", () => {
   assert.equal(parseArguments(["collect", "mega"]).kind, "usage-error");
   assert.deepEqual(parseArguments(["collect", "mega", "--allow-live-source"]), {
@@ -55,6 +75,7 @@ test("collect needs --allow-live-source and keeps the count and delay within the
 
 test("other subcommands parse their own options only", () => {
   assert.deepEqual(parseArguments(["evaluate", "rakuten", "--json"]), { kind: "evaluate", bank: "rakuten", json: true });
+  assert.equal(parseArguments(["evaluate", "rakuten", "--engine", "ddddocr"]).kind, "usage-error");
   assert.deepEqual(parseArguments(["label", "taishin", "--corpus", "/tmp/c"]), { kind: "label", bank: "taishin", corpus: "/tmp/c" });
   assert.deepEqual(parseArguments(["prelabel", "mega"]), { kind: "prelabel", bank: "mega" });
   assert.equal(parseArguments(["label", "mega", "--allow-live-source"]).kind, "usage-error");

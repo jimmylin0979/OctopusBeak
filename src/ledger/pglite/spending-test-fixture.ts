@@ -41,6 +41,8 @@ export type FixtureTransactionInput = Readonly<{
   posting?: "posted" | "pending" | "canceled";
   /** Where a new `account` lives; omitted means a card of the fixture's own source. */
   accountStream?: Readonly<{ namespace: string; stream: string; accountType: "depository" | "investment" | "loan"; institutionKey?: string }>;
+  /** Refresh only this transaction, as another source's commit would; omitted refreshes every fixture row. */
+  refreshAlone?: true;
   /** The investment action or loan event kind its writer records beside the transaction. */
   event?: Readonly<{ investment: "buy" | "sell" | "corporate_action_in" | "corporate_action_out" | "dividend" }>
     | Readonly<{ loan: "disbursement" | "payment" | "interest" | "fee" }>
@@ -78,6 +80,10 @@ export type FixtureInvoiceItem = Readonly<{
   sequence: number;
   name: string | null;
   amount: string | null;
+  /** A decimal such as `0.35`; one by default. */
+  quantity?: string;
+  /** The listed unit price; the amount by default. */
+  unitPrice?: string;
   completeness?: "complete" | "incomplete";
 }>;
 
@@ -134,6 +140,11 @@ export function uuidText(value: Uint8Array): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+function decimal(value: string) {
+  const [whole = "0", fraction = ""] = value.split(".");
+  return { coefficient: BigInt(`${whole}${fraction}`).toString(), scale: fraction.length };
+}
+
 function money(coefficient: string) {
   return { coefficient, scale: 0, currency: "TWD" as const, currencyAuthority: PGLITE_EINVOICE_CURRENCY_AUTHORITY };
 }
@@ -147,8 +158,8 @@ export function fixtureInvoice(input: FixtureInvoiceInput): CanonicalEInvoiceInp
         sequence: item.sequence,
         completeness: "complete",
         name: item.name,
-        quantity: { coefficient: "1", scale: 0 },
-        unitPrice: money(item.amount),
+        quantity: decimal(item.quantity ?? "1"),
+        unitPrice: money(item.unitPrice ?? item.amount),
         amount: money(item.amount),
         sourceFacts: { providerItemOrdinal: item.sequence },
       });
@@ -235,7 +246,8 @@ export async function createSpendingCategoryFixture() {
     }
     return found;
   }
-  async function accountFor(transaction: Pick<PGliteStore, "query">, key: string | undefined, where: FixtureTransactionInput["accountStream"]): Promise<Uint8Array> {
+  /** A new account is created by `commitId`, the commit of the capture that first carries it. */
+  async function accountFor(transaction: Pick<PGliteStore, "query">, key: string | undefined, where: FixtureTransactionInput["accountStream"], commitId: Uint8Array): Promise<Uint8Array> {
     if (key === undefined) return account;
     let id = accounts.get(key);
     if (!id) {
@@ -247,7 +259,7 @@ export async function createSpendingCategoryFixture() {
         `INSERT INTO financial_accounts(
            account_id, source_connection_id, identity_epoch_id, stream, source_account_key, account_no, account_type, currency, institution_key, created_commit_id
          ) VALUES ($1, $2, $3, $6, $4, $4, $7, 'TWD', $8, $5)`,
-        [id, owner.connection, owner.epoch, key, sourceCommit, placed.stream, placed.accountType, where?.institutionKey ?? "fubon"],
+        [id, owner.connection, owner.epoch, key, commitId, placed.stream, placed.accountType, where?.institutionKey ?? "fubon"],
       );
       if (placed.accountType === "investment")
         await transaction.query(
@@ -351,12 +363,12 @@ export async function createSpendingCategoryFixture() {
     const ordinal = ++captureCount;
     const date = input.date ?? "2026-09-01";
     await store.transaction(async (transaction) => {
-      const accountId = await accountFor(transaction, input.account, input.accountStream);
       const sequence = Number((await transaction.query<{ value: number | string }>("SELECT COALESCE(MAX(commit_sequence), 0) + 1 AS value FROM canonical_commits")).rows[0]?.value ?? 1);
       await transaction.query(
         "INSERT INTO canonical_commits(commit_id, commit_sequence, recorded_at_utc_us, authority_route, commit_kind) VALUES ($1, $2, $3, $4, 'source_capture')",
         [commitId, sequence, sequence, BANK_ROUTE],
       );
+      const accountId = await accountFor(transaction, input.account, input.accountStream, commitId);
       await transaction.query(
         `INSERT INTO source_records(
            source_record_id, capture_id, source_subject_id, commit_id, record_kind, sequence_lexeme, provider_key,
@@ -453,7 +465,7 @@ export async function createSpendingCategoryFixture() {
       await refreshPGliteCurrentProjectionInTransaction(transaction, {
         commitId,
         cutoffSequence: sequence,
-        captureIds: [bankCapture],
+        captureIds: input.refreshAlone ? [] : [bankCapture],
         transactionIds: [transactionId],
       });
     });
@@ -462,6 +474,9 @@ export async function createSpendingCategoryFixture() {
 
   async function commitInvoice(input: FixtureInvoiceInput): Promise<string> {
     const ordinal = ++captureCount;
+    // A capture admits only invoices inside its scope, so each captures the invoice's own month.
+    const month = (input.date ?? "2026-09-01").slice(0, 7);
+    const monthEnd = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
     await commitPGliteCanonicalEInvoiceCapture(store, {
       captureId: `fixture-invoice-capture-${ordinal}`,
       sourceConnectionKey: CONNECTION,
@@ -469,8 +484,8 @@ export async function createSpendingCategoryFixture() {
       subjectDigest: SUBJECT,
       observedAt: `2026-09-02T00:00:${String(ordinal % 60).padStart(2, "0")}Z`,
       scope: {
-        startDate: "2026-09-01",
-        endDate: "2026-09-30",
+        startDate: `${month}-01`,
+        endDate: monthEnd,
         kind: "bounded-range",
         completeness: "complete-range",
         invoiceCompleteness: "complete",

@@ -285,6 +285,15 @@ const browserMetadataPath = join(dirname(createRequire(join(appRoot, "package.js
 const browserMetadata = JSON.parse(readFileSync(browserMetadataPath, "utf8"));
 const expectedVersion = browserMetadata.browsers.find((browser) => browser.name === "chromium")?.browserVersion;
 assert.equal(typeof expectedVersion, "string", "Packaged Chromium version must be declared by Playwright.");
+if (process.argv.includes("--recognition")) {
+  for (const path of [
+    "build-electron/ddddocr-worker.cjs",
+    "src/lib/automation/server/models/ddddocr/common-alnum-fp16.onnx",
+    "src/lib/automation/server/models/ddddocr/common-alnum.charset.json",
+  ]) {
+    assert.ok(existsSync(join(appRoot, path)), `Packaged App must ship ${path} for the ddddocr worker.`);
+  }
+}
 
 const temporaryRoot = mkdtempSync(join(tmpdir(), "octopusbeak-packaged-browser-smoke-"));
 const runnerPath = join(temporaryRoot, "smoke.cjs");
@@ -354,10 +363,6 @@ const { createRequire } = require("node:module");
     OCTOPUSBEAK_PACKAGED_WORKFLOW_FIXTURE_EXPECTED_CHROMIUM_VERSION: expectedVersion,
   });
   assertWorkflowFixtureResult(workflowFixtureResult, expectedVersion);
-  if (process.argv.includes("--recognition")) {
-    assert.ok(existsSync(join(temporaryRoot, "octopusbeak", "tesseract", "eng.traineddata")),
-      "Recognition fixture must download OCR data into its isolated cache.");
-  }
   assert.ok(fixture.requestCount - visitsBeforeWorkflow >= 2, "Both packaged App worker cases must load the local fixture.");
 } finally {
   fixture.server.close();
