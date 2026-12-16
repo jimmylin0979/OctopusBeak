@@ -631,9 +631,10 @@ export async function collectCathayForeignFinancialCaptures(
   collector.captures.forEach((capture) => {
     try {
       admitForeignCurrencyDepositCapture(capture);
-    } catch {
+    } catch (cause) {
       throw new Error(
         "Cathay foreign source admission rejected a selected account/currency.",
+        { cause },
       );
     }
   });

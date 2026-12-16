@@ -112,6 +112,45 @@ async function failedRunSummary(run: Promise<unknown>, errorCode: string) {
 }
 
 {
+  // A failure after the collector reported a decoding or validation stage names that stage, not the first one.
+  const failures: WorkflowProductFailure[] = [];
+  await assert.rejects(collectSelectedProducts({
+    provider: "fubon",
+    productIds: ["credit_card"],
+    selectedIds: ["credit_card"],
+    signal: signal().signal,
+    now: () => "2026-09-01T04:00:00.000Z",
+    text: strictSourceText,
+    collect: async (_typeId, product) => {
+      await product.event("validation", "failed", "source-validation-rejected");
+      throw new Error("synthetic validation failure");
+    },
+    financialCommit: commitWith(async () => assert.fail("nothing commits")),
+    productFailure: async (failure) => { failures.push(failure); },
+  }));
+  assert.deepEqual(failures.map(({ stage, errorCode }) => [stage, errorCode]), [["validation", "source-validation-failed"]]);
+}
+
+{
+  // A collector that returns without staging or no-data evidence fails, and the diagnostics port hears of it.
+  const failures: WorkflowProductFailure[] = [];
+  await assert.rejects(collectSelectedProducts({
+    provider: "fubon",
+    productIds: ["credit_card"],
+    selectedIds: ["credit_card"],
+    signal: signal().signal,
+    now: () => "2026-09-01T04:00:00.000Z",
+    text: strictSourceText,
+    collect: async () => ({ sourceCaptureCount: 0, rowCount: 0 }),
+    financialCommit: commitWith(async () => assert.fail("nothing commits")),
+    productFailure: async (failure) => { failures.push(failure); },
+  }));
+  assert.deepEqual(failures.map(({ stage, statementType, errorCode, error }) => [stage, statementType, errorCode, error]), [
+    ["collection", "credit_card", "source-collection-failed", undefined],
+  ]);
+}
+
+{
   const controller = signal();
   const committedProducts: string[] = [];
   const productFailures: WorkflowProductFailure[] = [];

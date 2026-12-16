@@ -182,8 +182,8 @@ function requireRequest(requestPostData: string | null): {
   let request: unknown;
   try {
     request = JSON.parse(requestPostData);
-  } catch {
-    throw new Error("Post current deposit request body is not valid JSON.");
+  } catch (cause) {
+    throw new Error("Post current deposit request body is not valid JSON.", { cause });
   }
   if (!isRecord(request))
     throw new Error("Post current deposit request body is not an object.");

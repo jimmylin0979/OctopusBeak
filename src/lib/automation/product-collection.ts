@@ -532,6 +532,8 @@ export async function collectSelectedProducts<TId extends CollectionProductTypeI
     const failedStages = new Set<WorkflowContextStage>();
     const collectorEvent: ProductCollectionStageEvent = async (stage, outcome, code, counts) => {
       if (outcome === "failed") failedStages.add(stage);
+      // A failure reports the last stage a collector reached, not only the ones the run itself emitted.
+      lastStage = stage;
       await options.event?.(stage, outcome, code, counts);
     };
     const emitProductEvent = (
@@ -608,6 +610,13 @@ export async function collectSelectedProducts<TId extends CollectionProductTypeI
           completedByType.set(typeId, createOutcome(typeId, "failed", 0, 0, {
             errorCode: "source-collection-failed",
           }));
+          // Nothing was staged and nothing threw, so the diagnostics port still hears of it, without an error.
+          await options.productFailure?.({
+            stage: lastStage,
+            statementType: typeId,
+            errorCode: "source-collection-failed",
+            error: undefined,
+          });
           await emitProductEvent("validation", "failed", `${codePrefix}-source-validation-rejected`);
         }
         continue;

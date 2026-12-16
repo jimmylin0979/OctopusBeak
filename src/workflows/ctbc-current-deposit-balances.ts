@@ -125,8 +125,8 @@ function requireRequest(requestPostData: string | null): void {
   let request: unknown;
   try {
     request = JSON.parse(requestPostData);
-  } catch {
-    throw new Error("CTBC current deposit request body is not valid JSON.");
+  } catch (cause) {
+    throw new Error("CTBC current deposit request body is not valid JSON.", { cause });
   }
   if (!isRecord(request))
     throw new Error("CTBC current deposit request body is not an object.");
