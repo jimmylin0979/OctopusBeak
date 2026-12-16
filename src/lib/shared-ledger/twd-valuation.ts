@@ -159,6 +159,11 @@ export function carriedNet(rows: readonly DailyHistoryRowDto[], date: string): C
   return carried?.netAssets ?? [];
 }
 
+/** A member's share of its tile; none for an account at or below zero, which the allocation does not count (issue #42). */
+export function allocationMemberShare(value: number, total: number): number | null {
+  return value > 0 && total > 0 ? value / total : null;
+}
+
 function byValue(members: readonly AllocationMember[]): AllocationMember[] {
   return [...members].sort((left, right) => right.value - left.value);
 }

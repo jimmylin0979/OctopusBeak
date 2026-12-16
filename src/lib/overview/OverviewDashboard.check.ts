@@ -86,3 +86,9 @@ test("each overview figure carries the provenance of what it counts", () => {
   assert.match(netWorthCard, /<OriginMarkers provenance=\{mergeProvenance\(net\.provenance, netWorth\.chipsProvenance\)\} \/>/, "both markers show on either display");
   assert.match(netWorthCard, /<OriginMarkers provenance=\{mergeProvenance\(\.\.\.visible\.map\(\(point\) => point\.provenance\)\)\} placement="above" \/>/);
 });
+
+test("tile hover members take their share from allocationMemberShare and the card shows not counted for none", () => {
+  assert.match(source, /share: allocationMemberShare\(value, total\)/);
+  const card = readFileSync(new URL("./components/AllocationCard.svelte", import.meta.url), "utf8");
+  assert.match(card, /\{#if member\.share === null\}[\s\S]*\$t\.overview\.shareNotCounted[\s\S]*\{:else\}[\s\S]*formatShare\(member\.share, \$locale\)/);
+});

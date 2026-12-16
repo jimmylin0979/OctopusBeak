@@ -10,6 +10,7 @@
     TransactionRowDto,
   } from "$lib/shared-ledger/types.ts";
   import { formatShare } from "$lib/overview/overview-format.ts";
+  import { negativeAssetsLast } from "$lib/shared-accounts/account-sort.ts";
   import { formatAmountLines, amountValue } from "$lib/shared-money/money.ts";
   import InstitutionLogo from "$lib/institutions/InstitutionLogo.svelte";
   import { institutionForNamespace, institutionLogo } from "$lib/institutions/institutions.ts";
@@ -191,8 +192,8 @@
     shareOf: ReadonlyMap<string, number>,
     dictionary: Translation,
   ) {
-    if (!key) return rows;
-    return [...rows].sort((left, right) => compareAccounts(left, right, key, direction, shareOf, dictionary));
+    const ordered = key ? [...rows].sort((left, right) => compareAccounts(left, right, key, direction, shareOf, dictionary)) : rows;
+    return negativeAssetsLast(ordered);
   }
 
   function compareAccounts(
