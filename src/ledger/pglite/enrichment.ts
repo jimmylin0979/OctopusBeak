@@ -9,8 +9,10 @@ import {
   BANK_TRANSACTION_KIND_ENRICHMENT_PRODUCER_ID,
   BANK_TRANSACTION_KIND_ENRICHMENT_PRODUCER_VERSION,
   BANK_TRANSACTION_KIND_ENRICHMENT_ROUTE_SCOPES,
+  bankKindEnrichmentRouteId,
   CATHAY_AUTOMATIC_ENRICHMENT_PRODUCER_ID,
-  CATHAY_AUTOMATIC_ENRICHMENT_PRODUCER_VERSION,
+  CATHAY_KIND_ENRICHMENT_PRODUCER_VERSION,
+  CATHAY_KIND_ENRICHMENT_ROUTE_ID,
   CREDIT_CARD_DIRECTION_ENRICHMENT_CONTRACT_VERSION,
   CREDIT_CARD_DIRECTION_ENRICHMENT_PRODUCER_ID,
   CREDIT_CARD_DIRECTION_ENRICHMENT_PRODUCER_VERSION,
@@ -20,9 +22,13 @@ import {
   KIND_CATEGORY_ENRICHMENT_PRODUCER_VERSION,
   KIND_CATEGORY_ENRICHMENT_ROUTE_ID,
   KIND_DERIVED_CATEGORIES,
+  OWN_ACCOUNT_NUMBER_COUNTERPART_EVIDENCE_KIND,
+  OWN_ACCOUNT_NUMBER_EVIDENCE_KIND,
+  PREVIEW_CREDIT_CARD_STATEMENT_EVIDENCE_KIND,
 } from "../canonical/transaction-taxonomy.ts";
 import { classifyBankTransactionKind, classifyCreditCardInflowKind, classifyCreditCardOutflowKind } from "../canonical/transaction-kind-classifier.ts";
 import { classifyCathayDescription } from "../canonical/cathay-description-classifier.ts";
+import type { MemoAccountReferenceContractVersion } from "../canonical/memo-account-reference.ts";
 
 export type PGliteProjectionTransaction = Readonly<{
   transactionId: string;
@@ -51,8 +57,54 @@ export type PGliteAccountEvent =
 export type PGliteProjectionRelations = Readonly<{
   investmentFundingDirection?: "inflow" | "outflow";
   activeLoanRepayment?: boolean;
-  creditCardStatementRevisionId?: string;
+  creditCardStatementFigure?: CreditCardStatementFigureMatch;
+  ownAccountTransfer?: OwnAccountTransferMatch;
 }>;
+
+/**
+ * The one Statement figure a deposit outflow's amount equals inside that
+ * Statement's window (ADR 0171): a Credit Card Billing Statement from its issue
+ * date, or a visible Preview card statement from its closing date or cycle end.
+ */
+export type CreditCardStatementFigureMatch =
+  | Readonly<{ origin: "canonical"; revisionId: string; figure: StatementFigureName }>
+  | Readonly<{ origin: "preview"; previewAccountId: string; statementKey: string; figure: StatementFigureName }>;
+
+export type StatementFigureName = "total" | "minimum";
+
+/**
+ * What each origin's match records as the Kind's evidence. A Preview match
+ * also extends the rule lineage, so a refresh rewrites a Kind whose evidence
+ * moved between a canonical and a Preview statement.
+ */
+export const STATEMENT_FIGURE_EVIDENCE = {
+  canonical: {
+    evidenceKind: "credit-card-statement-relation",
+    sourceFields: { total: "canonical_credit_card_statement_revision", minimum: "canonical_credit_card_statement_revision.minimum" },
+    lineage: null,
+  },
+  preview: {
+    evidenceKind: PREVIEW_CREDIT_CARD_STATEMENT_EVIDENCE_KIND,
+    sourceFields: { total: "preview_credit_statement.amount", minimum: "preview_credit_statement.minimum" },
+    lineage: "preview-credit-statement",
+  },
+} as const satisfies Record<CreditCardStatementFigureMatch["origin"], Readonly<{
+  evidenceKind: string;
+  sourceFields: Record<StatementFigureName, string>;
+  lineage: string | null;
+}>>;
+
+/**
+ * A complete account number in a deposit row's note that names another of the
+ * person's deposit accounts, or the one row on that account that such a row
+ * chose as its counterpart (ADR 0171).
+ */
+export type OwnAccountTransferMatch =
+  | Readonly<{ evidence: typeof OWN_ACCOUNT_NUMBER_EVIDENCE_KIND; namedAccountId: string; contractVersion: MemoAccountReferenceContractVersion }>
+  | Readonly<{ evidence: typeof OWN_ACCOUNT_NUMBER_COUNTERPART_EVIDENCE_KIND; namingTransactionId: string; contractVersion: MemoAccountReferenceContractVersion }>;
+
+/** The Kinds a match may replace: the direction fallback and the weak transfer Kinds (ADR 0137). Null is a row no rule gave a Kind. */
+const OWN_ACCOUNT_TRANSFER_REPLACEABLE: ReadonlySet<string | null> = new Set([null, "purchase", "receipt", "transfer", "transfer.external"]);
 
 export type PGliteDerivedKind = Readonly<{
   value: string;
@@ -61,7 +113,8 @@ export type PGliteDerivedKind = Readonly<{
     | "bank-rule"
     | "investment-relation"
     | "loan-relation"
-    | "credit-card-statement-relation"
+    | (typeof STATEMENT_FIGURE_EVIDENCE)[CreditCardStatementFigureMatch["origin"]]["evidenceKind"]
+    | OwnAccountTransferMatch["evidence"]
     | "direction"
     | AccountEventEvidenceKind;
   sourceField: string;
@@ -86,10 +139,10 @@ function bankRoute(transaction: PGliteProjectionTransaction): {
   if (scope === "cathay/domestic-deposit") {
     return {
       producerId: CATHAY_AUTOMATIC_ENRICHMENT_PRODUCER_ID,
-      producerVersion: CATHAY_AUTOMATIC_ENRICHMENT_PRODUCER_VERSION,
+      producerVersion: CATHAY_KIND_ENRICHMENT_PRODUCER_VERSION,
       contractVersion: "cathay/domestic-deposit/v1",
       ruleLineage: `${BANK_TRANSACTION_KIND_ENRICHMENT_CONTRACT_VERSION}/cathay-classification`,
-      routeId: "cathay/domestic-deposit/automatic-enrichment/v1/kind",
+      routeId: CATHAY_KIND_ENRICHMENT_ROUTE_ID,
     };
   }
   if (!BANK_ROUTE_SCOPES.has(scope)) return null;
@@ -98,7 +151,7 @@ function bankRoute(transaction: PGliteProjectionTransaction): {
     producerVersion: BANK_TRANSACTION_KIND_ENRICHMENT_PRODUCER_VERSION,
     contractVersion: BANK_TRANSACTION_KIND_ENRICHMENT_CONTRACT_VERSION,
     ruleLineage: `${BANK_TRANSACTION_KIND_ENRICHMENT_CONTRACT_VERSION}/classification`,
-    routeId: `${scope}/kind-enrichment/v4/kind`,
+    routeId: bankKindEnrichmentRouteId(scope),
   };
 }
 
@@ -157,10 +210,11 @@ function accountEventKind(transaction: PGliteProjectionTransaction): PGliteDeriv
   };
 }
 
-function bankClassification(
+/** A deposit row's Kind from a relation the ledger holds, which outranks any reading of its description. */
+function relationClassification(
   transaction: PGliteProjectionTransaction,
   relations: PGliteProjectionRelations,
-): { value: string; evidenceKind: PGliteDerivedKind["evidenceKind"]; sourceField: string; sourceValue: string } {
+): { value: string; evidenceKind: PGliteDerivedKind["evidenceKind"]; sourceField: string; sourceValue: string; lineage?: string | null } | null {
   if (relations.investmentFundingDirection) {
     return {
       value: relations.investmentFundingDirection === "outflow" ? "transfer.investment_contribution" : "transfer.investment_withdrawal",
@@ -172,17 +226,19 @@ function bankClassification(
   if (relations.activeLoanRepayment && transaction.direction === "outflow") {
     return { value: "payment.loan", evidenceKind: "loan-relation", sourceField: "source_kind", sourceValue: "active-loan-repayment-relation" };
   }
-  if (relations.creditCardStatementRevisionId) {
-    return { value: "payment.credit_card", evidenceKind: "credit-card-statement-relation", sourceField: "canonical_credit_card_statement_revision", sourceValue: relations.creditCardStatementRevisionId };
+  const statement = relations.creditCardStatementFigure;
+  if (statement) {
+    const evidence = STATEMENT_FIGURE_EVIDENCE[statement.origin];
+    return {
+      value: "payment.credit_card",
+      evidenceKind: evidence.evidenceKind,
+      sourceField: evidence.sourceFields[statement.figure],
+      // A preview account id is fixed-length hex, so the statement key after it is unambiguous.
+      sourceValue: statement.origin === "canonical" ? statement.revisionId : `${statement.previewAccountId}/${statement.statementKey}`,
+      lineage: evidence.lineage,
+    };
   }
-  const classified = classifyBankTransactionKind({
-    direction: transaction.direction,
-    description: transaction.description,
-    sourcePayload: transaction.sourcePayload,
-    institutionKey: transaction.institutionKey,
-    stream: transaction.stream,
-  });
-  return { ...classified, sourceValue: transaction.description ?? transaction.sourcePayload ?? "" };
+  return null;
 }
 
 /**
@@ -193,10 +249,6 @@ export function derivePGliteTransactionKind(
   transaction: PGliteProjectionTransaction,
   relations: PGliteProjectionRelations = {},
 ): PGliteDerivedKind | null {
-  if (
-    transaction.integrationNamespace === "cathay" &&
-    transaction.stream === "domestic-deposit"
-  ) return derivePGliteCathayDescriptionKind(transaction);
   const event = accountEventKind(transaction);
   if (event !== undefined) return event;
   const card = creditCardRoute(transaction);
@@ -221,8 +273,36 @@ export function derivePGliteTransactionKind(
   }
   const route = bankRoute(transaction);
   if (!route) return null;
-  const classification = bankClassification(transaction, relations);
-  return { ...classification, ...route };
+  const related = relationClassification(transaction, relations);
+  if (related) {
+    const { lineage, ...evidence } = related;
+    return { ...evidence, ...route, ...(lineage ? { ruleLineage: `${route.contractVersion}/${lineage}` } : {}) };
+  }
+  const described = transaction.integrationNamespace === "cathay" && transaction.stream === "domestic-deposit"
+    ? derivePGliteCathayDescriptionKind(transaction)
+    : {
+        ...classifyBankTransactionKind({
+          direction: transaction.direction,
+          description: transaction.description,
+          sourcePayload: transaction.sourcePayload,
+          institutionKey: transaction.institutionKey,
+          stream: transaction.stream,
+        }),
+        sourceValue: transaction.description ?? transaction.sourcePayload ?? "",
+        ...route,
+      };
+  const transfer = relations.ownAccountTransfer;
+  if (!transfer || !OWN_ACCOUNT_TRANSFER_REPLACEABLE.has(described.outputState === "unsupported" ? null : described.value))
+    return described;
+  const named = transfer.evidence === "own-account-number";
+  return {
+    value: "transfer.internal",
+    evidenceKind: transfer.evidence,
+    sourceField: named ? "named_account_id" : "naming_transaction_id",
+    sourceValue: named ? transfer.namedAccountId : transfer.namingTransactionId,
+    ...route,
+    ruleLineage: `${route.contractVersion}/${transfer.contractVersion}${named ? "" : "/counterpart"}`,
+  };
 }
 
 /**
@@ -232,11 +312,7 @@ export function derivePGliteTransactionKind(
  */
 function derivePGliteCathayDescriptionKind(
   transaction: PGliteProjectionTransaction,
-): PGliteDerivedKind | null {
-  if (
-    transaction.integrationNamespace !== "cathay" ||
-    transaction.stream !== "domestic-deposit"
-  ) return null;
+): PGliteDerivedKind {
   const classification = classifyCathayDescription(transaction.description, transaction.direction);
   const candidate = classification.candidates[0];
   return {
@@ -247,9 +323,9 @@ function derivePGliteCathayDescriptionKind(
     sourceValue: transaction.description ?? "",
     contractVersion: "cathay/domestic-deposit/v1",
     producerId: CATHAY_AUTOMATIC_ENRICHMENT_PRODUCER_ID,
-    producerVersion: CATHAY_AUTOMATIC_ENRICHMENT_PRODUCER_VERSION,
+    producerVersion: CATHAY_KIND_ENRICHMENT_PRODUCER_VERSION,
     ruleLineage: "cathay/domestic-deposit/v1/description-taxonomy",
-    routeId: "cathay/domestic-deposit/automatic-enrichment/v1/kind",
+    routeId: CATHAY_KIND_ENRICHMENT_ROUTE_ID,
   };
 }
 

@@ -17,6 +17,7 @@ import type {
 } from "./occurrence-groups.ts";
 import { sumInvestmentExactAmounts, investmentExactAmountsEqual } from "./investment-exact-amount.ts";
 import { sourceInstitution, type InstitutionKey } from "../../lib/institutions/institutions.ts";
+import { isCalendarDate } from "../../lib/time/calendar-date.ts";
 
 export { YUANTA_FOREIGN_SETTLEMENT_CONTRACT_VERSION };
 
@@ -44,6 +45,7 @@ export type InvestmentHoldingSourceLot = Readonly<{
   securityKey: string;
   quantity: InvestmentExactAmount;
   valuation: InvestmentMoney;
+  cost?: InvestmentMoney;
   effectiveOn: string;
   effectiveTimeEvidence: HoldingEffectiveTimeEvidence;
 }>;
@@ -298,10 +300,7 @@ function token(value: string, label: string) {
   return value;
 }
 function date(value: string, label: string) {
-  if (
-    !DATE.test(value) ||
-    new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value
-  )
+  if (!isCalendarDate(value))
     throw new CanonicalInvestmentAdmissionError(
       `${label} must be a calendar date.`,
     );
@@ -398,6 +397,7 @@ export function assertInvestmentHoldingSourceLots(
         token(lot.sourceRecordKey, "Holding lot source record key");
         amount(lot.quantity, "Holding lot quantity");
         amount(lot.valuation, "Holding lot valuation");
+        if (lot.cost) amount(lot.cost, "Holding lot cost");
         const { sourceRecordKey: _lotKey, ...lotTime } = lot.effectiveTimeEvidence;
         if (sourceKeys.has(lot.sourceRecordKey) || lot.securityKey !== holding.securityKey || lot.effectiveOn !== holding.effectiveOn ||
           lot.valuation.currency !== holding.valuation.currency ||
@@ -410,6 +410,13 @@ export function assertInvestmentHoldingSourceLots(
       if (!investmentExactAmountsEqual(sumInvestmentExactAmounts(lots.map(lot => lot.quantity)), holding.quantity) ||
         !investmentExactAmountsEqual(sumInvestmentExactAmounts(lots.map(lot => lot.valuation)), holding.valuation)) {
         throw new CanonicalInvestmentAdmissionError("Holding aggregate does not equal its source lots.");
+      }
+      const costs = lots.flatMap(lot => lot.cost ? [lot.cost] : []);
+      const costCurrency = costs[0]?.currency;
+      const lotsCarryCost = costs.length === lots.length && costs.every(cost => cost.currency === costCurrency);
+      if (lotsCarryCost !== (holding.cost !== undefined) || (holding.cost && (holding.cost.currency !== costCurrency ||
+        !investmentExactAmountsEqual(sumInvestmentExactAmounts(costs), holding.cost)))) {
+        throw new CanonicalInvestmentAdmissionError("Holding cost does not equal its source lots.");
       }
     }
 }
