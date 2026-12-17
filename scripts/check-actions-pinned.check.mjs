@@ -99,3 +99,48 @@ try {
 } finally {
   rmSync(fixtureRoot, { recursive: true, force: true });
 }
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const emptyRoot = mkdtempSync(join(tmpdir(), "actions-pinned-empty-"));
+try {
+  const empty = spawnSync(process.execPath, [script, emptyRoot], {
+    encoding: "utf8",
+  });
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, new RegExp(escapeRegExp(emptyRoot)));
+  assert.equal(empty.stdout, "");
+
+  const missingRoot = join(emptyRoot, "does-not-exist");
+  const missing = spawnSync(process.execPath, [script, missingRoot], {
+    encoding: "utf8",
+  });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, new RegExp(escapeRegExp(missingRoot)));
+  assert.equal(missing.stdout, "");
+} finally {
+  rmSync(emptyRoot, { recursive: true, force: true });
+}
+
+const pinnedRoot = mkdtempSync(join(tmpdir(), "actions-pinned-ok-"));
+try {
+  const workflowDir = join(pinnedRoot, ".github", "workflows");
+  mkdirSync(workflowDir, { recursive: true });
+  writeFileSync(
+    join(workflowDir, "ci.yml"),
+    "jobs:\n  test:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n",
+  );
+  const pinned = spawnSync(process.execPath, [script, pinnedRoot], {
+    encoding: "utf8",
+  });
+  assert.equal(pinned.status, 0);
+  assert.equal(
+    pinned.stdout,
+    "Checked 1 workflow and action files: all actions are pinned.\n",
+  );
+  assert.equal(pinned.stderr, "");
+} finally {
+  rmSync(pinnedRoot, { recursive: true, force: true });
+}
