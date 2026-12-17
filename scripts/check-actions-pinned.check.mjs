@@ -72,6 +72,29 @@ try {
   assert.equal(unsafeAlias.status, 1);
   assert.match(unsafeAlias.stderr, /test\.yml.*actions\/checkout@v6/);
 
+  const digest = "a".repeat(64);
+  const dockerWorkflow = (reference) =>
+    `jobs:\n  test:\n    steps:\n      - uses: ${reference}\n`;
+
+  writeFileSync(workflowPath, dockerWorkflow("docker://alpine:3.20"));
+  const unsafeDocker = spawnSync(process.execPath, [script, fixtureRoot], {
+    encoding: "utf8",
+  });
+  assert.equal(unsafeDocker.status, 1);
+  assert.match(unsafeDocker.stderr, /test\.yml:4.*image digest.*@sha256:.*docker:\/\/alpine:3\.20/);
+
+  writeFileSync(workflowPath, dockerWorkflow(`docker://alpine@sha256:${digest}`));
+  execFileSync(process.execPath, [script, fixtureRoot], { stdio: "pipe" });
+
+  writeFileSync(workflowPath, dockerWorkflow(`docker://alpine:3.20@sha256:${digest}`));
+  execFileSync(process.execPath, [script, fixtureRoot], { stdio: "pipe" });
+
+  writeFileSync(workflowPath, dockerWorkflow(`docker://alpine@sha256:${digest.slice(1)}`));
+  const shortDigest = spawnSync(process.execPath, [script, fixtureRoot], {
+    encoding: "utf8",
+  });
+  assert.equal(shortDigest.status, 1);
+
   writeFileSync(
     workflowPath,
     "jobs:\n  test:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n",

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
 
 const FULL_COMMIT_SHA = /^[0-9a-f]{40}$/i;
+const DOCKER_IMAGE_DIGEST = /@sha256:[0-9a-f]{64}$/i;
 
 function yamlFiles(path, compositeActionsOnly = false) {
   if (!existsSync(path)) return [];
@@ -86,7 +87,12 @@ export function unpinnedActionReferences(rootDir) {
     }
 
     for (const { reference, line } of actionReferences(document, content)) {
-      if (reference.startsWith("./") || reference.startsWith("docker://")) continue;
+      if (reference.startsWith("./")) continue;
+      if (reference.startsWith("docker://")) {
+        if (DOCKER_IMAGE_DIGEST.test(reference)) continue;
+        violations.push({ path, line, reference, kind: "docker" });
+        continue;
+      }
       const separator = reference.lastIndexOf("@");
       const revision = separator === -1 ? "" : reference.slice(separator + 1);
       if (FULL_COMMIT_SHA.test(revision)) continue;
@@ -102,8 +108,12 @@ export function checkActionsPinned(rootDir) {
   if (violations.length === 0) return;
 
   for (const violation of violations) {
+    const requirement =
+      violation.kind === "docker"
+        ? "Docker action must use an image digest (@sha256:<64 hex>), not a tag"
+        : "action must use a full commit SHA";
     console.error(
-      `${violation.path}:${violation.line}: action must use a full commit SHA: ${violation.reference}`,
+      `${violation.path}:${violation.line}: ${requirement}: ${violation.reference}`,
     );
   }
   throw new Error(`${violations.length} unpinned GitHub Action reference(s) found.`);
