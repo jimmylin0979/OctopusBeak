@@ -75,10 +75,10 @@ function actionReferences(document, content) {
   return references;
 }
 
-export function unpinnedActionReferences(rootDir) {
+function unpinnedReferencesIn(files) {
   const violations = [];
 
-  for (const path of actionYamlFiles(rootDir)) {
+  for (const path of files) {
     const content = readFileSync(path, "utf8");
     const document = parseDocument(content);
     if (document.errors.length > 0) {
@@ -97,9 +97,23 @@ export function unpinnedActionReferences(rootDir) {
   return violations;
 }
 
+export function unpinnedActionReferences(rootDir) {
+  return unpinnedReferencesIn(actionYamlFiles(rootDir));
+}
+
 export function checkActionsPinned(rootDir) {
-  const violations = unpinnedActionReferences(rootDir);
-  if (violations.length === 0) return;
+  const files = actionYamlFiles(rootDir);
+  if (files.length === 0) {
+    throw new Error(
+      `No workflow or action files found in ${rootDir} (looked for .yml/.yaml under .github/workflows and action.yml/action.yaml under .github/actions).`,
+    );
+  }
+
+  const violations = unpinnedReferencesIn(files);
+  if (violations.length === 0) {
+    console.log(`Checked ${files.length} workflow and action files: all actions are pinned.`);
+    return;
+  }
 
   for (const violation of violations) {
     console.error(
