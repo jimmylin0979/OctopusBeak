@@ -11,6 +11,8 @@ Issues and PRDs for this repo live as GitHub issues. Use the `gh` CLI for all op
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
 
+An issue ready for an agent has an `## Owner decisions` section. See [Owner decisions before `ready-for-agent`](triage-labels.md#owner-decisions-before-ready-for-agent).
+
 Infer the repo from `git remote -v` — `gh` does this automatically when run inside a clone.
 
 ## Pull requests as a triage surface
