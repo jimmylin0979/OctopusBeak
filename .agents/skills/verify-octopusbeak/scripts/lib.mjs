@@ -49,14 +49,19 @@ export async function openApp(ev) {
   return app;
 }
 
-// Controls that start a sync, register a device, download, or delete. The fixture sign-in details are
-// inert, but a sync still launches a real automation. Accessible names from the en and zh-TW copy.
+// Controls that start a collection or sync (now or on a schedule), register a device, download, or delete.
+// The fixture sign-in details are inert, but a sync still launches a real automation. Exact accessible names
+// from the en and zh-TW copy. "Save changes" starts the first collection during onboarding, so it is
+// refused everywhere rather than guessing whether onboarding is active.
 const FORBIDDEN = new RegExp("^(" + [
   "Run", "Run again", "Sync", "Sync all", "Sync again", "Start sync", "Retry", "Try again",
-  "Register this device", "Register again", "Check now", "Retry download",
-  "Download (browser|again|update).*", "Delete.*",
+  "Retry workflow", "Collect every source now", "Save changes", "Daily scheduled collection",
+  "Register this device", "Register again", "Submit code", "Check now", "Retry download",
+  "Download (browser|again|update|official installer).*", "Delete.*",
   "執行", "重新執行", "同步", "同步全部", "重新同步", "開始同步", "重試", "再試一次",
-  "註冊此裝置", "重新註冊", "立即檢查", "重試下載", "(下載瀏覽器|重新下載|下載更新).*", "刪除.*",
+  "立即收集所有來源", "儲存變更", "每日排程收集",
+  "註冊此裝置", "重新註冊", "送出驗證碼", "立即檢查", "重試下載",
+  "(下載瀏覽器|重新下載|下載更新|下載官方安裝程式).*", "刪除.*",
 ].join("|") + ")$");
 
 /** The only way a journey clicks: refuses by the control's own accessible name, and when it has none. */

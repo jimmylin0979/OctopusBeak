@@ -14,7 +14,7 @@ Single-context layout with root `CONTEXT.md` and `docs/adr/`. See `docs/agents/d
 
 ## Fork workflow
 
-In this fork, follow [docs/agents/fork-workflow.md](docs/agents/fork-workflow.md) from issue to merged pull request, and prove app changes with [.agents/skills/verify-octopusbeak/SKILL.md](.agents/skills/verify-octopusbeak/SKILL.md).
+In this fork, follow [docs/agents/fork-workflow.md](docs/agents/fork-workflow.md) from issue to merged pull request, and prove app changes with [.agents/skills/verify-octopusbeak/SKILL.md](.agents/skills/verify-octopusbeak/SKILL.md). The fork workflow overrides `docs/agents/issue-tracker.md` on the `gh` target repository.
 
 ## Documentation map
 

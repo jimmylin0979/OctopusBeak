@@ -46,7 +46,16 @@ bash $S/seed-damaged-ledger.sh <ev>
 node $S/journey-reset-ledger-damaged.mjs <ev>
 ```
 
-For a feature with no journey, write one next to these, built on `openApp`, `recorder` and `safeClick` from `scripts/lib.mjs`. Click only through `safeClick`: it refuses controls that start a sync, register a device, download or delete, and controls with no name. Use roles and accessible names, not positions.
+For a feature with no journey, write one next to these, built on `openApp`, `recorder` and `safeClick` from `scripts/lib.mjs`. Click only through `safeClick`. Use roles and accessible names, not positions.
+
+`safeClick` refuses, by exact name in English and Chinese:
+
+- anything that starts or schedules a collection: `Run`, `Run again`, `Sync all`, `Start sync`, `Sync again`, `Retry`, `Try again`, `Retry workflow`, `Collect every source now`, the `Daily scheduled collection` switch, and `Save changes`
+- device registration and its `Submit code`, update checks, downloads, anything starting with `Delete`, and controls with no name
+
+`Save changes` starts the first collection during onboarding, so it is refused on every screen, even where it would only save. `Start onboarding`, `Restart onboarding` and `Restart` are allowed: they reset the guide and do not start a collection. A new or renamed control is allowed until someone adds it to `FORBIDDEN` in `scripts/lib.mjs`.
+
+It guards clicks only. Never press Enter in the sign-in details form, which submits it, and never change the scheduled collection time.
 
 The fixture sign-in details are fake, but a sync still starts real automation against the bank's website. Never press one.
 

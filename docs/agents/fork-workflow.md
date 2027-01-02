@@ -2,7 +2,7 @@
 
 Status: Current
 
-How work moves from an issue to a merged pull request in `jimmylin0979/OctopusBeak`, a fork of `WangWilly/OctopusBeak`. These rules apply to people and coding agents alike. You need `git`, `gh` and the tools the app itself needs; no private repository, agent setup or plugin.
+How work moves from an issue to a merged pull request in `jimmylin0979/OctopusBeak`, a fork of `WangWilly/OctopusBeak`. These rules apply to people and coding agents alike. You need `git`, [Git LFS](https://git-lfs.com) (some app assets are stored with it), `gh` and the tools the app itself needs; no private repository, agent setup or plugin.
 
 Issues and pull requests live in this fork. Always name it in `gh` commands (`-R jimmylin0979/OctopusBeak`): in a fork, `gh` can pick the upstream repository instead.
 
@@ -66,7 +66,7 @@ Use the Node version in [`pr-tests.yml`](../../.github/workflows/pr-tests.yml) a
 | `npm run build && node scripts/run-test-lane.mjs unit` | The unit lane. |
 | `npm test` | Every lane, after a build. The Electron lanes also need a display and a system keyring. |
 
-The `PR Tests` workflow runs all lanes and the typecheck on every pull request. A pull request with no checks has not passed. If none start, tell the maintainer.
+The `PR Tests` workflow runs all lanes, the typecheck, and the welcome-asset, package-lock and pinned-action checks (`npm run check:welcome-assets`, `check:package-lock`, `check:actions-pinned`) on every pull request. A pull request with no checks has not passed. If none start, tell the maintainer.
 
 ## Verify in the real app
 
